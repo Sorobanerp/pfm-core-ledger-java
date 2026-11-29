@@ -65,5 +65,33 @@ class ObservabilityLgpdSanitizerTest {
                 "warn", "ok", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
         assertTrue(jsonWarn.contains("\"level\":\"WARN\""));
         assertTrue(jsonWarn.contains("\"dd.trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\""));
+        assertTrue(jsonWarn.contains("\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\""));
+        assertTrue(jsonWarn.contains("\"span_id\":\"00f067aa0ba902b7\""));
+        assertTrue(jsonWarn.contains("\"service\":\"pfm-core-ledger-java\""));
+        assertTrue(jsonWarn.contains("\"env\":"));
+        assertTrue(jsonWarn.contains("\"version\":"));
+        assertTrue(jsonWarn.contains("\"tenant_id\":"));
+    }
+
+    @Test
+    void shouldBindTraceContextAndTenantContextToMdcAndFormatStructuredLogs() {
+        java.util.UUID tenantId = java.util.UUID.fromString("11111111-1111-1111-1111-111111111111");
+        String tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        try (TraceContext.Scope ignored = TraceContext.bind(tp)) {
+            assertEquals(tp, TraceContext.currentTraceparent());
+            TenantContextHolder.runWithTenant(tenantId, () -> {
+                String json = ObservabilityLgpdSanitizer.formatStructuredJsonLog(
+                        "INFO",
+                        "authorization=Bearer-xyz pdf_password=mysecret cpf=123.456.789-01 card_number=4532112233445566",
+                        TraceContext.currentTraceparent());
+                assertTrue(json.contains("\"tenant_id\":\"11111111-1111-1111-1111-111111111111\""));
+                assertTrue(json.contains("\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\""));
+                assertTrue(json.contains("\"span_id\":\"00f067aa0ba902b7\""));
+                assertFalse(json.contains("Bearer-xyz"));
+                assertFalse(json.contains("mysecret"));
+                assertFalse(json.contains("123.456.789-01"));
+                assertFalse(json.contains("4532112233445566"));
+            });
+        }
     }
 }

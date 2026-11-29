@@ -299,8 +299,17 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                 INSERT INTO outbox_events (
                     id, tenant_id, aggregate_type, aggregate_id,
                     event_type, monetary_amount, idempotency_key, payload, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'PENDING', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?,
+                    CASE WHEN jsonb_typeof(?::jsonb) = 'object'
+                         THEN ?::jsonb || jsonb_build_object('metadata',
+                              COALESCE((?::jsonb) -> 'metadata', '{}'::jsonb)
+                              || jsonb_build_object('trace_id', ?::text, 'traceparent', ?::text))
+                         ELSE ?::jsonb END,
+                    'PENDING', ?)
                 """;
+        // US-OBS-01: event metadata.trace_id / traceparent propagate the current W3C trace into the outbox
+        final String traceparent = br.com.pfm.ledger.infrastructure.TraceContext.currentTraceparent();
+        final String traceId = traceparent.split("-")[1];
         jdbcTemplate.update(
                 sql,
                 UUID.randomUUID(),
@@ -310,7 +319,7 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                 eventType,
                 monetaryAmount != null ? monetaryAmount.amount() : BigDecimal.ZERO.setScale(4),
                 idempotencyKey,
-                payloadJson,
+                payloadJson, payloadJson, payloadJson, traceId, traceparent, payloadJson,
                 Timestamp.from(Instant.now())
         );
     }

@@ -2,6 +2,7 @@ package br.com.pfm.ledger.adapter.out.postgres;
 
 import br.com.pfm.ledger.application.port.out.TransactionalOutboxPort;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
+import br.com.pfm.ledger.infrastructure.TraceContext;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -30,9 +31,13 @@ public class OutboxRelayScheduler {
             String idempotencyKey,
             String eventType,
             String payloadJson,
-            Instant publishedAt
+            Instant publishedAt,
+            java.util.Map<String, String> headers
     ) {
     }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final TransactionalOutboxPort outboxPort;
     private final TransactionTemplate transactionTemplate;
@@ -60,14 +65,19 @@ public class OutboxRelayScheduler {
                                     outboxPort.findPendingEvents(batchSize);
                             Instant now = Instant.now();
                             for (TransactionalOutboxPort.OutboxEventRecord record : pending) {
-                                publishedEventsLog.add(new PublishedKafkaEvent(
-                                        LEDGER_COMMITTED_TOPIC,
-                                        record.tenantId().toString(),
-                                        record.idempotencyKey(),
-                                        record.eventType(),
-                                        record.payloadJson(),
-                                        now
-                                ));
+                                String traceparent = extractTraceparent(record.payloadJson());
+                                try (TraceContext.Scope ignored = TraceContext.bind(traceparent)) {
+                                    // Kafka record header `traceparent` (W3C) continues the producer trace
+                                    publishedEventsLog.add(new PublishedKafkaEvent(
+                                            LEDGER_COMMITTED_TOPIC,
+                                            record.tenantId().toString(),
+                                            record.idempotencyKey(),
+                                            record.eventType(),
+                                            record.payloadJson(),
+                                            now,
+                                            java.util.Map.of("traceparent", TraceContext.currentTraceparent())
+                                    ));
+                                }
                                 outboxPort.markEventPublished(record.id(), now);
                             }
                             return pending.size();
@@ -75,6 +85,15 @@ public class OutboxRelayScheduler {
                 )
         );
         return future.get();
+    }
+
+    static String extractTraceparent(String payloadJson) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode tp = MAPPER.readTree(payloadJson).path("metadata").path("traceparent");
+            return tp.isTextual() ? tp.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public List<PublishedKafkaEvent> getPublishedEventsLog() {
