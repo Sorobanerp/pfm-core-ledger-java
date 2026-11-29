@@ -68,18 +68,44 @@ public final class ObservabilityLgpdSanitizer {
     }
 
     public static String formatStructuredJsonLog(String level, String message, String traceparent) {
+        return formatStructuredJsonLog(level, message, traceparent, null);
+    }
+
+    public static String formatStructuredJsonLog(
+            String level, String message, String traceparent, String tenantId) {
         String validTraceparent = ensureTraceparent(traceparent);
         String[] parts = validTraceparent.split("-");
         String traceId = parts[1];
         String spanId = parts[2];
         String safeLevel = (level == null || level.isBlank()) ? "INFO" : level.trim().toUpperCase();
+        String service = firstNonBlank(System.getenv("DD_SERVICE"), SERVICE_NAME);
+        String env = firstNonBlank(System.getenv("DD_ENV"), System.getenv("APP_ENV"), "production");
+        String version = firstNonBlank(System.getenv("DD_VERSION"), "0.1.0");
+        String resolvedTenant = firstNonBlank(
+                tenantId,
+                org.slf4j.MDC.get(TraceContext.MDC_TENANT_ID),
+                TenantContextHolder.getTenantId().map(java.util.UUID::toString).orElse(""));
         String sanitizedMessage = maskSensitivePii(message)
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"");
 
         return String.format(
-                "{\"level\":\"%s\",\"dd.service\":\"%s\",\"dd.env\":\"production\",\"dd.version\":\"0.1.0\","
+                "{\"level\":\"%s\",\"service\":\"%s\",\"env\":\"%s\",\"version\":\"%s\","
+                        + "\"tenant_id\":\"%s\",\"trace_id\":\"%s\",\"span_id\":\"%s\","
+                        + "\"dd.service\":\"%s\",\"dd.env\":\"%s\",\"dd.version\":\"%s\","
                         + "\"dd.trace_id\":\"%s\",\"dd.span_id\":\"%s\",\"traceparent\":\"%s\",\"message\":\"%s\"}",
-                safeLevel, SERVICE_NAME, traceId, spanId, validTraceparent, sanitizedMessage);
+                safeLevel, service, env, version,
+                resolvedTenant, traceId, spanId,
+                service, env, version,
+                traceId, spanId, validTraceparent, sanitizedMessage);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v.trim();
+            }
+        }
+        return "";
     }
 }

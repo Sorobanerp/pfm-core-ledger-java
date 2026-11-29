@@ -49,6 +49,7 @@ public class LocalGrpcReflectionServer {
         Descriptors.FileDescriptor fileDesc = buildCoreLedgerProtoDescriptor();
 
         ServerBuilder<?> builder = ServerBuilder.forPort(grpcPort)
+                .intercept(new TraceContextServerInterceptor())
                 .addService(ProtoReflectionService.newInstance())
                 .addService(healthManager.getHealthService())
                 .addService(buildDynamicService(fileDesc, "CoreLedgerService", "GetTenantFinancialSummary", "ProcessReceipt"))
