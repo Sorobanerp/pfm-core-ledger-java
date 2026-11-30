@@ -28,9 +28,9 @@ COPY --from=builder /workspace/extracted/snapshot-dependencies/ ./
 COPY --from=builder /workspace/extracted/application/ ./
 
 ENV PATH="/opt/java/openjdk/bin:${PATH}" \
-    JAVA_TOOL_OPTIONS="-XX:+UseZGC -XX:+ZGenerational -XX:MaxRAMPercentage=75.0 -Dspring.threads.virtual.enabled=true"
+    JAVA_TOOL_OPTIONS="-XX:+UseSerialGC -Xmx240m -Xms128m -XX:MaxMetaspaceSize=110m -Xss256k -Dspring.threads.virtual.enabled=true"
 
 EXPOSE 18200 18210
 USER nonroot:nonroot
 
-ENTRYPOINT ["/opt/java/openjdk/bin/java", "org.springframework.boot.loader.launch.JarLauncher"]
+ENTRYPOINT ["/opt/java/openjdk/bin/java", "-jar", "/application/pfm-core-ledger-java-1.0.0-SNAPSHOT.jar"]
