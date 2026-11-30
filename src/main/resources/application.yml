@@ -88,3 +88,10 @@ datadog:
   logs-injection: ${DD_LOGS_INJECTION:true}
   site: ${DD_SITE:us3.datadoghq.com}
   cloudwatch-logs-enabled: ${CLOUDWATCH_LOGS_ENABLED:false}
+
+kafka:
+  broker: ${KAFKA_BROKER:${KAFKA_BROKERS:localhost:19092}}
+  username: ${KAFKA_USERNAME:${KAFKA_SASL_USERNAME:}}
+  password: ${KAFKA_PASSWORD:${KAFKA_SASL_PASSWORD:}}
+  sasl-mechanism: ${KAFKA_SASL_MECHANISM:SCRAM-SHA-256}
+  security-protocol: ${KAFKA_SECURITY_PROTOCOL:SASL_SSL}
