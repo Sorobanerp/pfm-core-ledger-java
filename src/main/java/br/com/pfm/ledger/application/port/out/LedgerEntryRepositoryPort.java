@@ -59,6 +59,45 @@ public interface LedgerEntryRepositoryPort {
         return Money.zeroBrl();
     }
 
+    /** Idempotently creates the tenant row (FK anchor) and a default checking account; returns the account id. */
+    default UUID ensureTenantAndDefaultAccount(UUID tenantId) {
+        throw new UnsupportedOperationException("ensureTenantAndDefaultAccount not implemented");
+    }
+
+    default CreditCard saveCreditCard(CreditCard card) {
+        throw new UnsupportedOperationException("saveCreditCard not implemented");
+    }
+
+    default Optional<CreditCard> findCreditCardByLastFour(String lastFour) {
+        return Optional.empty();
+    }
+
+    default void updateCreditCardAvailableLimit(UUID cardId, Money newAvailableLimit) {
+        throw new UnsupportedOperationException("updateCreditCardAvailableLimit not implemented");
+    }
+
+    default void updateTenantMonthlyNetIncome(UUID tenantId, Money monthlyNetIncome) {
+        throw new UnsupportedOperationException("updateTenantMonthlyNetIncome not implemented");
+    }
+
+    default boolean receiptExistsByAccessKey(String accessKey) {
+        return false;
+    }
+
+    default List<InstallmentSchedule> findInstallmentSchedulesByParent(UUID parentLedgerEntryId) {
+        return List.of();
+    }
+
+    /** Reference taxonomy lookup (global table): level-1 code owning the given level-2 code. */
+    default Optional<String> findLevel1ByLevel2(String level2Code) {
+        return Optional.empty();
+    }
+
+    /** Reference taxonomy lookup (global table): first level-2 code under the given level-1 code. */
+    default Optional<String> findFirstLevel2ByLevel1(String level1Code) {
+        return Optional.empty();
+    }
+
     List<LedgerEntry> findAll();
 
     List<LedgerEntry> findByCompetenceDateBetween(LocalDate startInclusive, LocalDate endInclusive);
