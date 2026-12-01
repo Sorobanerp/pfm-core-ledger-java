@@ -135,6 +135,12 @@
             <version>${grpc.version}</version>
         </dependency>
 
+        <!-- Apache Kafka Client (Redpanda Serverless SASL_SSL tx.categorized consumer) -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+        </dependency>
+
         <!-- Testing & Testcontainers (PostgreSQL 16) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
