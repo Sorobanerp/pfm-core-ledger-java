@@ -79,7 +79,9 @@ management:
       type: W3C
   otlp:
     tracing:
-      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:https://otel-collector.pfm.internal:4318}/v1/traces
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://127.0.0.1:4318}/v1/traces
+      export:
+        enabled: ${OTEL_TRACES_EXPORT_ENABLED:true}
 
 datadog:
   service: ${DD_SERVICE:pfm-core-ledger-java}
