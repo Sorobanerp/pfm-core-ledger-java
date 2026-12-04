@@ -12,6 +12,9 @@
 
     <logger name="br.com.pfm" level="${APP_LOG_LEVEL}"/>
     <logger name="org.springframework.jdbc.core" level="${SQL_LOG_LEVEL:-WARN}"/>
+    <logger name="org.hibernate" level="WARN"/>
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="io.opentelemetry" level="WARN"/>
 
     <root level="INFO">
         <appender-ref ref="DATADOG_JSON_STDOUT"/>
