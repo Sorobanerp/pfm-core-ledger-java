@@ -98,6 +98,8 @@ public class RedpandaCategorizedConsumerLoop {
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "20");
+        props.put(ConsumerConfig.FETCH_MAX_BYTES_CONFIG, "1048576");
+        props.put(ConsumerConfig.MAX_PARTITION_FETCH_BYTES_CONFIG, "262144");
         if (!username.isBlank() && !password.isBlank()) {
             props.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, securityProtocol);
             props.put(SaslConfigs.SASL_MECHANISM, saslMechanism);

@@ -17,8 +17,9 @@ spring:
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 60000
       connection-timeout: 2000
       keepalive-time: 30000
       max-lifetime: 600000
@@ -97,3 +98,11 @@ kafka:
   password: ${KAFKA_PASSWORD:${KAFKA_SASL_PASSWORD:}}
   sasl-mechanism: ${KAFKA_SASL_MECHANISM:SCRAM-SHA-256}
   security-protocol: ${KAFKA_SECURITY_PROTOCOL:SASL_SSL}
+
+logging:
+  level:
+    root: INFO
+    br.com.pfm: ${LOG_LEVEL:INFO}
+    org.hibernate: WARN
+    org.apache.kafka: WARN
+    io.opentelemetry: WARN
