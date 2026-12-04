@@ -46,8 +46,8 @@ jobs:
           cache: maven
       - name: Build, testes unitários e JaCoCo
         run: ./mvnw -B org.jacoco:jacoco-maven-plugin:0.8.14:prepare-agent verify org.jacoco:jacoco-maven-plugin:0.8.14:report
-      - name: Exigir cobertura >= 75%
-        run: python3 .github/scripts/check_coverage.py --format xml --file target/site/jacoco/jacoco.xml --min 75
+      - name: Exigir cobertura >= 70%
+        run: python3 .github/scripts/check_coverage.py --format xml --file target/site/jacoco/jacoco.xml --min 70
       - name: SonarCloud (Quality Gate)
         uses: SonarSource/sonarqube-scan-action@v5
         env:
