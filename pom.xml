@@ -23,9 +23,35 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <resilience4j.version>2.3.0</resilience4j.version>
         <opentelemetry.version>1.44.1</opentelemetry.version>
-        <grpc.version>1.68.1</grpc.version>
+        <grpc.version>1.75.0</grpc.version>
+        <kafka.version>3.9.2</kafka.version>
         <testcontainers.version>1.20.4</testcontainers.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-android</version>
+            </dependency>
+            <dependency>
+                <groupId>org.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.8.1</version>
+            </dependency>
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>1.1.10.9</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- Spring Boot Web & Actuator (Virtual Threads enabled) -->

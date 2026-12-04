@@ -50,7 +50,7 @@ COPY --from=cds-builder /app /app
 ENV PATH="/opt/java/openjdk/bin:${PATH}" \
     OTEL_SERVICE_NAME="pfm-core-ledger-java" \
     OTEL_TRACES_SAMPLER="parentbased_traceidratio" \
-    JAVA_TOOL_OPTIONS="-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=65.0 -XX:InitialRAMPercentage=35.0 -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000 -XX:+G1PeriodicGCInvokesConcurrent -XX:NativeMemoryTracking=summary -Djava.security.egd=file:/dev/./urandom"
+    JAVA_TOOL_OPTIONS="-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=65.0 -XX:InitialRAMPercentage=35.0 -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+UseG1GC -XX:-ShrinkHeapInSteps -XX:G1PeriodicGCInterval=15000 -XX:+G1PeriodicGCInvokesConcurrent -Djava.security.egd=file:/dev/./urandom"
 
 EXPOSE 18200 18210
 USER nonroot:nonroot
