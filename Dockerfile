@@ -29,7 +29,6 @@ COPY --from=builder /workspace/extracted/application/ ./
 
 ENV PATH="/opt/java/openjdk/bin:${PATH}" \
     OTEL_SERVICE_NAME="pfm-core-ledger-java" \
-    OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318" \
     OTEL_TRACES_SAMPLER="parentbased_traceidratio" \
     JAVA_TOOL_OPTIONS="-XX:+UseSerialGC -Xmx240m -Xms128m -XX:MaxMetaspaceSize=110m -Xss256k -Dspring.threads.virtual.enabled=true"
 
