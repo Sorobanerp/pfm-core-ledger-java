@@ -40,7 +40,11 @@ public final class ObservabilityLgpdSanitizer {
         if (trimmed.endsWith("/v1/traces")) {
             return trimmed;
         }
-        return trimmed.replaceAll("/+$", "") + "/v1/traces";
+        int end = trimmed.length();
+        while (end > 0 && trimmed.charAt(end - 1) == '/') {
+            end--;
+        }
+        return trimmed.substring(0, end) + "/v1/traces";
     }
 
     public static String ensureTraceparent(String incoming) {

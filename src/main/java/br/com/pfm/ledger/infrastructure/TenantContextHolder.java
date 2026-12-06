@@ -8,7 +8,8 @@ import org.slf4j.MDC;
 
 /**
  * Zero-Trust Multitenancy Context Holder using Java 25 LTS {@link ScopedValue} (ADR-006 / RN05).
- * Safely propagates the immutable tenant UUID across Virtual Threads without ThreadLocal memory leaks.
+ * Enforces strict UUID validation, denies mid-request cross-tenant overwrites, and guarantees
+ * deterministic MDC restoration in {@code finally} blocks across Virtual Threads.
  */
 public final class TenantContextHolder {
 
@@ -16,6 +17,24 @@ public final class TenantContextHolder {
     public static final ScopedValue<Boolean> IS_PLATFORM_ADMIN = ScopedValue.newInstance();
 
     private TenantContextHolder() {
+    }
+
+    public static UUID parseValidTenantUuid(String rawTenantId) {
+        if (rawTenantId == null || rawTenantId.isBlank()) {
+            throw new IllegalArgumentException("tenant_id must not be null or blank");
+        }
+        return UUID.fromString(rawTenantId.trim());
+    }
+
+    private static void guardNoCrossTenantOverwrite(UUID tenantId) {
+        if (CURRENT_TENANT.isBound()) {
+            UUID bound = CURRENT_TENANT.get();
+            if (bound != null && !bound.equals(tenantId)) {
+                throw new IllegalStateException(
+                        "Cross-tenant context overwrite denied: bound tenant differs from requested tenant"
+                );
+            }
+        }
     }
 
     public static boolean isPlatformAdmin() {
@@ -37,6 +56,7 @@ public final class TenantContextHolder {
     public static void runWithTenant(UUID tenantId, Runnable action) {
         Objects.requireNonNull(tenantId, "tenantId must not be null");
         Objects.requireNonNull(action, "action must not be null");
+        guardNoCrossTenantOverwrite(tenantId);
         String previous = MDC.get(TraceContext.MDC_TENANT_ID);
         MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
         try {
@@ -49,6 +69,7 @@ public final class TenantContextHolder {
     public static <T> T callWithTenant(UUID tenantId, Callable<T> callable) throws Exception {
         Objects.requireNonNull(tenantId, "tenantId must not be null");
         Objects.requireNonNull(callable, "callable must not be null");
+        guardNoCrossTenantOverwrite(tenantId);
         String previous = MDC.get(TraceContext.MDC_TENANT_ID);
         MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
         try {
