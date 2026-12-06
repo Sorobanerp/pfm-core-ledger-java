@@ -53,6 +53,6 @@ ENV PATH="/opt/java/openjdk/bin:${PATH}" \
     JAVA_TOOL_OPTIONS="-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=65.0 -XX:InitialRAMPercentage=35.0 -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+UseG1GC -XX:-ShrinkHeapInSteps -XX:G1PeriodicGCInterval=15000 -XX:+G1PeriodicGCInvokesConcurrent -Djava.security.egd=file:/dev/./urandom"
 
 EXPOSE 18200 18210
-USER nonroot:nonroot
+USER 65532:65532
 
 ENTRYPOINT ["/opt/java/openjdk/bin/java", "-XX:SharedArchiveFile=/app/app.jsa", "-Dspring.aot.enabled=true", "-jar", "/app/pfm-core-ledger-java-1.0.0-SNAPSHOT.jar"]
