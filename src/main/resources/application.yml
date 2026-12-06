@@ -17,8 +17,9 @@ spring:
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 60000
       connection-timeout: 2000
       keepalive-time: 30000
       max-lifetime: 600000
@@ -79,7 +80,9 @@ management:
       type: W3C
   otlp:
     tracing:
-      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:https://otel-collector.pfm.internal:4318}/v1/traces
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://127.0.0.1:4318}/v1/traces
+      export:
+        enabled: ${OTEL_TRACES_EXPORT_ENABLED:true}
 
 datadog:
   service: ${DD_SERVICE:pfm-core-ledger-java}
@@ -88,3 +91,18 @@ datadog:
   logs-injection: ${DD_LOGS_INJECTION:true}
   site: ${DD_SITE:us3.datadoghq.com}
   cloudwatch-logs-enabled: ${CLOUDWATCH_LOGS_ENABLED:false}
+
+kafka:
+  broker: ${KAFKA_BROKER:${KAFKA_BROKERS:localhost:19092}}
+  username: ${KAFKA_USERNAME:${KAFKA_SASL_USERNAME:}}
+  password: ${KAFKA_PASSWORD:${KAFKA_SASL_PASSWORD:}}
+  sasl-mechanism: ${KAFKA_SASL_MECHANISM:SCRAM-SHA-256}
+  security-protocol: ${KAFKA_SECURITY_PROTOCOL:SASL_SSL}
+
+logging:
+  level:
+    root: INFO
+    br.com.pfm: ${LOG_LEVEL:INFO}
+    org.hibernate: WARN
+    org.apache.kafka: WARN
+    io.opentelemetry: WARN

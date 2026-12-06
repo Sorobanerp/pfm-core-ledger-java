@@ -1,0 +1,2 @@
+# Verified false positive: synthetic LGPD masking unit test fixture (pdf_password=mysecret)
+83af2d2f532690904355fdccf121a1b72ada9982:src/test/java/br/com/pfm/ledger/infrastructure/ObservabilityLgpdSanitizerTest.java:generic-api-key:85

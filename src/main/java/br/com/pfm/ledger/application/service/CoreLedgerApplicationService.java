@@ -182,6 +182,11 @@ public class CoreLedgerApplicationService implements
                 ? command.currency()
                 : Money.DEFAULT_CURRENCY;
 
+        if (command.accessKey() != null && !command.accessKey().isBlank()
+                && ledgerRepository.receiptExistsByAccessKey(command.accessKey())) {
+            throw new DuplicateReceiptException(command.accessKey());
+        }
+
         UUID receiptId = UUID.randomUUID();
         LocalDate issueDate = command.issuedAt().atZone(ZoneOffset.UTC).toLocalDate();
         Money totalAmountBrl = Money.of(command.totalAmount(), currency);

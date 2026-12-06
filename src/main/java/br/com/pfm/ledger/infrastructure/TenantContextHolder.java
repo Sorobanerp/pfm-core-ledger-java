@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import org.slf4j.MDC;
 
 /**
  * Zero-Trust Multitenancy Context Holder using Java 25 LTS {@link ScopedValue} (ADR-006 / RN05).
@@ -36,13 +37,25 @@ public final class TenantContextHolder {
     public static void runWithTenant(UUID tenantId, Runnable action) {
         Objects.requireNonNull(tenantId, "tenantId must not be null");
         Objects.requireNonNull(action, "action must not be null");
-        ScopedValue.where(CURRENT_TENANT, tenantId).run(action);
+        String previous = MDC.get(TraceContext.MDC_TENANT_ID);
+        MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
+        try {
+            ScopedValue.where(CURRENT_TENANT, tenantId).run(action);
+        } finally {
+            TraceContext.restore(TraceContext.MDC_TENANT_ID, previous);
+        }
     }
 
     public static <T> T callWithTenant(UUID tenantId, Callable<T> callable) throws Exception {
         Objects.requireNonNull(tenantId, "tenantId must not be null");
         Objects.requireNonNull(callable, "callable must not be null");
-        return ScopedValue.where(CURRENT_TENANT, tenantId).call(callable::call);
+        String previous = MDC.get(TraceContext.MDC_TENANT_ID);
+        MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
+        try {
+            return ScopedValue.where(CURRENT_TENANT, tenantId).call(callable::call);
+        } finally {
+            TraceContext.restore(TraceContext.MDC_TENANT_ID, previous);
+        }
     }
 
     public static void runAsPlatformAdmin(Runnable action) {

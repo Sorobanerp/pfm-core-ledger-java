@@ -2,6 +2,7 @@
 <configuration>
     <springProperty scope="context" name="SERVICE_NAME" source="spring.application.name" defaultValue="pfm-core-ledger-java"/>
     <springProperty scope="context" name="ENV_NAME" source="spring.profiles.active" defaultValue="local"/>
+    <property name="APP_LOG_LEVEL" value="${LOG_LEVEL:-INFO}"/>
 
     <appender name="DATADOG_JSON_STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="br.com.pfm.ledger.infrastructure.LgpdMaskingStructuredLogEncoder">
@@ -9,8 +10,11 @@
         </encoder>
     </appender>
 
-    <logger name="br.com.pfm" level="DEBUG"/>
-    <logger name="org.springframework.jdbc.core" level="DEBUG"/>
+    <logger name="br.com.pfm" level="${APP_LOG_LEVEL}"/>
+    <logger name="org.springframework.jdbc.core" level="${SQL_LOG_LEVEL:-WARN}"/>
+    <logger name="org.hibernate" level="WARN"/>
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="io.opentelemetry" level="WARN"/>
 
     <root level="INFO">
         <appender-ref ref="DATADOG_JSON_STDOUT"/>

@@ -249,6 +249,126 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
     }
 
     @Override
+    public UUID ensureTenantAndDefaultAccount(UUID tenantId) {
+        enforceRlsTenantSession();
+        jdbcTemplate.update(
+                "INSERT INTO tenants (id, tenant_id, name) VALUES (?, ?, ?) ON CONFLICT (tenant_id) DO NOTHING",
+                tenantId,
+                tenantId,
+                "Tenant " + tenantId.toString().substring(0, 8)
+        );
+        List<UUID> existing = jdbcTemplate.query(
+                "SELECT id FROM financial_accounts ORDER BY created_at ASC LIMIT 1",
+                (rs, rowNum) -> rs.getObject("id", UUID.class)
+        );
+        if (!existing.isEmpty()) {
+            return existing.getFirst();
+        }
+        UUID accountId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO financial_accounts (id, tenant_id, account_name, institution_code, account_type) VALUES (?, ?, ?, ?, ?)",
+                accountId,
+                tenantId,
+                "Conta Corrente Principal",
+                "PFM",
+                "CHECKING"
+        );
+        return accountId;
+    }
+
+    @Override
+    public CreditCard saveCreditCard(CreditCard card) {
+        enforceRlsTenantSession();
+        jdbcTemplate.update(
+                """
+                INSERT INTO credit_cards (
+                    id, tenant_id, financial_account_id, card_name, card_last_four,
+                    credit_limit, available_limit, closing_day, due_day
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                card.id(),
+                card.tenantId(),
+                card.financialAccountId(),
+                card.cardName(),
+                card.cardLastFour(),
+                card.creditLimit().amount(),
+                card.availableLimit().amount(),
+                card.closingDay(),
+                card.dueDay()
+        );
+        return card;
+    }
+
+    @Override
+    public Optional<CreditCard> findCreditCardByLastFour(String lastFour) {
+        enforceRlsTenantSession();
+        return jdbcTemplate.query(
+                "SELECT * FROM credit_cards WHERE card_last_four = ? ORDER BY created_at ASC LIMIT 1",
+                CREDIT_CARD_ROW_MAPPER,
+                lastFour
+        ).stream().findFirst();
+    }
+
+    @Override
+    public void updateCreditCardAvailableLimit(UUID cardId, Money newAvailableLimit) {
+        enforceRlsTenantSession();
+        jdbcTemplate.update(
+                "UPDATE credit_cards SET available_limit = ? WHERE id = ?",
+                newAvailableLimit.amount(),
+                cardId
+        );
+    }
+
+    @Override
+    public void updateTenantMonthlyNetIncome(UUID tenantId, Money monthlyNetIncome) {
+        enforceRlsTenantSession();
+        jdbcTemplate.update(
+                "UPDATE tenants SET monthly_net_income = ? WHERE tenant_id = ?",
+                monthlyNetIncome.amount(),
+                tenantId
+        );
+    }
+
+    @Override
+    public boolean receiptExistsByAccessKey(String accessKey) {
+        enforceRlsTenantSession();
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM receipt_items WHERE access_key = ?",
+                Integer.class,
+                accessKey
+        );
+        return count != null && count > 0;
+    }
+
+    @Override
+    public List<InstallmentSchedule> findInstallmentSchedulesByParent(UUID parentLedgerEntryId) {
+        enforceRlsTenantSession();
+        return jdbcTemplate.query(
+                "SELECT * FROM installment_schedules WHERE parent_ledger_entry_id = ? ORDER BY installment_number ASC",
+                INSTALLMENT_SCHEDULE_ROW_MAPPER,
+                parentLedgerEntryId
+        );
+    }
+
+    @Override
+    public Optional<String> findLevel1ByLevel2(String level2Code) {
+        return jdbcTemplate.query(
+                "SELECT level1_code FROM categories WHERE level2_code = ?",
+                (rs, rowNum) -> rs.getString("level1_code"),
+                level2Code
+        ).stream().findFirst();
+    }
+
+    @Override
+    public Optional<String> findFirstLevel2ByLevel1(String level1Code) {
+        return jdbcTemplate.query(
+                "SELECT level2_code FROM categories WHERE level1_code = ? ORDER BY level2_code ASC LIMIT 1",
+                (rs, rowNum) -> rs.getString("level2_code"),
+                level1Code
+        ).stream().findFirst();
+    }
+
+    @Override
     public List<LedgerEntry> findAll() {
         enforceRlsTenantSession();
         // PostgreSQL Row-Level Security (RLS) enforces strict tenant isolation at the database engine level.
@@ -299,8 +419,17 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                 INSERT INTO outbox_events (
                     id, tenant_id, aggregate_type, aggregate_id,
                     event_type, monetary_amount, idempotency_key, payload, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'PENDING', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?,
+                    CASE WHEN jsonb_typeof(?::jsonb) = 'object'
+                         THEN ?::jsonb || jsonb_build_object('metadata',
+                              COALESCE((?::jsonb) -> 'metadata', '{}'::jsonb)
+                              || jsonb_build_object('trace_id', ?::text, 'traceparent', ?::text))
+                         ELSE ?::jsonb END,
+                    'PENDING', ?)
                 """;
+        // US-OBS-01: event metadata.trace_id / traceparent propagate the current W3C trace into the outbox
+        final String traceparent = br.com.pfm.ledger.infrastructure.TraceContext.currentTraceparent();
+        final String traceId = traceparent.split("-")[1];
         jdbcTemplate.update(
                 sql,
                 UUID.randomUUID(),
@@ -310,7 +439,7 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                 eventType,
                 monetaryAmount != null ? monetaryAmount.amount() : BigDecimal.ZERO.setScale(4),
                 idempotencyKey,
-                payloadJson,
+                payloadJson, payloadJson, payloadJson, traceId, traceparent, payloadJson,
                 Timestamp.from(Instant.now())
         );
     }
