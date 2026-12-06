@@ -175,4 +175,29 @@ class CoreLedgerApplicationServiceUnitTest {
         );
         assertThrows(IllegalArgumentException.class, () -> new DoubleEntryLedgerService.DoubleEntryPosting(debit, diffAmount, null, true));
     }
+
+    @Test
+    void shouldRejectDuplicateNfceAccessKey() {
+        String key = "35261200000000000000000000000000000000000001";
+        when(ledgerRepository.receiptExistsByAccessKey(key)).thenReturn(true);
+
+        br.com.pfm.ledger.application.port.in.ProcessReceiptUseCase.ProcessReceiptCommand cmd =
+                new br.com.pfm.ledger.application.port.in.ProcessReceiptUseCase.ProcessReceiptCommand(
+                        UUID.randomUUID(),
+                        "idemp-dup-1",
+                        key,
+                        "12345678000199",
+                        "PAO DE ACUCAR",
+                        Instant.now(),
+                        "89.90",
+                        "BRL",
+                        null,
+                        UUID.randomUUID(),
+                        List.of()
+                );
+
+        DuplicateReceiptException ex = assertThrows(DuplicateReceiptException.class, () -> service.processReceipt(cmd));
+        assertEquals(key, ex.accessKey());
+        assertNotNull(ex.getMessage());
+    }
 }
