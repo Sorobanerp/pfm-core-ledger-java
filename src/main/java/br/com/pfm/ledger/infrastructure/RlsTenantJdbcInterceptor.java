@@ -1,8 +1,8 @@
 package br.com.pfm.ledger.infrastructure;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -23,20 +23,16 @@ public final class RlsTenantJdbcInterceptor {
     public static void applyTenantSessionContext(Connection connection) throws SQLException {
         Optional<UUID> tenantIdOpt = TenantContextHolder.getTenantId();
         boolean isPlatformAdmin = TenantContextHolder.isPlatformAdmin();
-        try (Statement stmt = connection.createStatement()) {
-            if (tenantIdOpt.isPresent()) {
-                // UUID validation ensures zero SQL injection vector
-                String sanitizedUuid = UUID.fromString(tenantIdOpt.get().toString()).toString();
-                stmt.execute("SET LOCAL app.current_tenant_id = '" + sanitizedUuid + "'");
-            } else {
-                stmt.execute("SET LOCAL app.current_tenant_id = ''");
-            }
-
-            if (isPlatformAdmin) {
-                stmt.execute("SET LOCAL app.is_platform_admin = 'true'");
-            } else {
-                stmt.execute("SET LOCAL app.is_platform_admin = 'false'");
-            }
+        String sanitizedTenant = tenantIdOpt
+                .map(uuid -> UUID.fromString(uuid.toString()).toString())
+                .orElse("");
+        try (PreparedStatement tenantStmt = connection.prepareStatement("SELECT set_config('app.current_tenant_id', ?, true)")) {
+            tenantStmt.setString(1, sanitizedTenant);
+            tenantStmt.execute();
+        }
+        try (PreparedStatement adminStmt = connection.prepareStatement("SELECT set_config('app.is_platform_admin', ?, true)")) {
+            adminStmt.setString(1, isPlatformAdmin ? "true" : "false");
+            adminStmt.execute();
         }
     }
 

@@ -12,6 +12,7 @@ import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.LgpdErasureRecord;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.TenantSubscription;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import java.nio.charset.StandardCharsets;
@@ -53,10 +54,22 @@ public class UserProfileApplicationService implements UserProfileUseCase {
         return ctx.isValid() ? ctx.getTraceId() : UUID.randomUUID().toString().replace("-", "");
     }
 
+    private static void enforceTenantAccess(UUID targetTenantId) {
+        Objects.requireNonNull(targetTenantId, "tenantId must not be null");
+        if (TenantContextHolder.isPlatformAdmin()) {
+            throw new SecurityException("Forbidden: platform administrators cannot access private user/family data (Zero-Trust LGPD)");
+        }
+        TenantContextHolder.getTenantId().ifPresent(boundTenantId -> {
+            if (!boundTenantId.equals(targetTenantId)) {
+                throw new SecurityException("Forbidden: cross-tenant profile access denied (OWASP A01)");
+            }
+        });
+    }
+
     @Override
     @Transactional(readOnly = true)
     public FamilyMemberProfile getUserProfile(UUID tenantId, String userSubject) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(userSubject, "userSubject must not be null");
         return profileRepository.findMemberBySubject(tenantId, userSubject)
                 .orElseGet(() -> new FamilyMemberProfile(
@@ -86,14 +99,14 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<FamilyMemberProfile> listFamilyMembers(UUID tenantId) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         return profileRepository.listMembersByTenantId(tenantId);
     }
 
     @Override
     @Transactional
     public FamilyMemberProfile inviteFamilyMember(UUID tenantId, String email, String fullName, FamilyRole role, Money allowance) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(email, "email must not be null");
 
         // Verify quota
@@ -140,7 +153,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional
     public boolean removeFamilyMember(UUID tenantId, UUID memberId) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(memberId, "memberId must not be null");
         return profileRepository.removeMember(tenantId, memberId);
     }
@@ -148,14 +161,14 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<CategoryBudgetRule> getCategoryBudgets(UUID tenantId) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         return profileRepository.listCategoryBudgetsByTenantId(tenantId);
     }
 
     @Override
     @Transactional
     public CategoryBudgetRule setCategoryBudget(UUID tenantId, String categoryId, String categoryName, Money monthlyCap, int thresholdPercentage) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(categoryId, "categoryId must not be null");
         Objects.requireNonNull(categoryName, "categoryName must not be null");
 
@@ -187,7 +200,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional
     public boolean setCardPdfPassword(UUID tenantId, UUID cardId, String password) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(cardId, "cardId must not be null");
         Objects.requireNonNull(password, "password must not be null");
 
@@ -200,7 +213,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional(readOnly = true)
     public ExportDataResult exportUserData(UUID tenantId, UUID userId, String format) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         String exportId = UUID.randomUUID().toString();
         Instant expiresAt = Instant.now().plusSeconds(24L * 3600);
         String downloadUrl = "https://s3.us-east-2.amazonaws.com/pfm-statements-encrypted-prod/exports/" + tenantId + "/" + exportId + "." + format.toLowerCase();
@@ -218,8 +231,11 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional
     public LgpdErasureRecord requestCryptoShredding(UUID tenantId, UUID userId, String confirmationPhrase, String mfaToken) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        enforceTenantAccess(tenantId);
         Objects.requireNonNull(userId, "userId must not be null");
+        if (mfaToken == null || !mfaToken.trim().matches("^[A-Za-z0-9_-]{6,64}$")) {
+            throw new IllegalArgumentException("Valid MFA token is required for LGPD crypto-shredding");
+        }
 
         LgpdErasureRecord record = LgpdErasureRecord.initiate(tenantId, userId, confirmationPhrase);
         String destroyedKeyId = "arn:aws:kms:us-east-2:366476833548:key/destroyed-" + tenantId;
