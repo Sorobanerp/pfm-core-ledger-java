@@ -1,6 +1,5 @@
 package br.com.pfm.ledger.application.service;
 
-import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.util.Objects;
@@ -10,8 +9,8 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * Policy Pattern encapsulating Zero-Trust Tenant Isolation, Family RBAC privilege-escalation
- * prevention, and LGPD Art. 18 MFA enforcement for {@link UserProfileApplicationService}.
+ * Policy Pattern encapsulating Zero-Trust Single-Owner (PF / PJ) Tenant Isolation
+ * and LGPD Art. 18 MFA enforcement for {@link UserProfileApplicationService}.
  */
 @Component
 public class TenantSecurityPolicy {
@@ -22,7 +21,7 @@ public class TenantSecurityPolicy {
         Objects.requireNonNull(targetTenantId, "tenantId must not be null");
         if (TenantContextHolder.isPlatformAdmin()) {
             throw new AccessDeniedException(
-                    "Forbidden: platform administrators cannot access private user/family data (Zero-Trust LGPD)");
+                    "Forbidden: platform administrators cannot access private tenant data (Zero-Trust LGPD)");
         }
         TenantContextHolder.getTenantId().ifPresent(boundTenantId -> {
             if (!boundTenantId.equals(targetTenantId)) {
@@ -32,55 +31,33 @@ public class TenantSecurityPolicy {
     }
 
     /**
-     * Prevents privilege escalation on family invitations:
-     * 1. Nobody may invite a third party directly as OWNER.
-     * 2. When an authenticated actor context is bound, ONLY an OWNER may invite new members (MEMBER/VIEWER).
-     */
-    public void enforceInviteFamilyMemberPolicy(UUID targetTenantId, FamilyRole invitedRole) {
-        enforceTenantAccess(targetTenantId);
-        Objects.requireNonNull(invitedRole, "invitedRole must not be null");
-        if (invitedRole == FamilyRole.OWNER) {
-            throw new AccessDeniedException(
-                    "Forbidden: direct invitation as OWNER is prohibited; only MEMBER or VIEWER roles may be invited");
-        }
-        Optional<AuthenticatedActorContext> actorOpt = TenantContextHolder.getActorContext();
-        if (actorOpt.isPresent()) {
-            AuthenticatedActorContext actor = actorOpt.get();
-            if (actor.familyRole() != FamilyRole.OWNER) {
-                throw new AccessDeniedException(
-                        "Forbidden: only a family OWNER may invite new members (actor role=" + actor.familyRole() + ")");
-            }
-        }
-    }
-
-    /**
-     * Enforces LGPD Art. 18 Crypto-Shredding security invariants cumulatively:
-     * 1. Actor must belong to the target tenant and hold FamilyRole.OWNER.
+     * Enforces LGPD Art. 18 Crypto-Shredding invariants for Single-Owner PF / PJ accounts:
+     * 1. Actor must belong to the target tenant and match the verified ownerUserId.
      * 2. Server-side MFA verification must be true (actor.mfaVerified() == true) and mfaToken valid.
-     * 3. Returns the verified actorUserId for immutable audit logging (never trusting caller-supplied actorId).
+     * 3. Returns the verified ownerUserId for immutable audit logging.
      */
-    public UUID enforceCryptoShreddingPolicy(UUID targetTenantId, UUID fallbackUserId, String mfaToken) {
+    public UUID enforceCryptoShreddingPolicy(UUID targetTenantId, UUID fallbackOwnerId, String mfaToken) {
         enforceTenantAccess(targetTenantId);
         if (mfaToken == null || !MFA_CHALLENGE_PATTERN.matcher(mfaToken.trim()).matches()) {
             throw new AccessDeniedException("Valid MFA token is required for LGPD crypto-shredding");
         }
-        Optional<AuthenticatedActorContext> actorOpt = TenantContextHolder.getActorContext();
+        Optional<AuthenticatedActorContext> actorOpt = TenantContextHolder.currentActor();
         if (actorOpt.isPresent()) {
             AuthenticatedActorContext actor = actorOpt.get();
-            if (actor.familyRole() != FamilyRole.OWNER) {
-                throw new AccessDeniedException("Forbidden: only a family OWNER may execute LGPD crypto-shredding");
-            }
             if (!actor.mfaVerified()) {
                 throw new AccessDeniedException("Forbidden: server-verified MFA (mfaVerified=true) is required for LGPD crypto-shredding");
             }
-            return actor.actorUserId();
+            if (fallbackOwnerId != null && !actor.ownerUserId().equals(fallbackOwnerId)) {
+                throw new AccessDeniedException("Forbidden: actor ownerUserId does not match target account owner");
+            }
+            return actor.ownerUserId();
         }
-        return Objects.requireNonNull(fallbackUserId, "userId must not be null");
+        return Objects.requireNonNull(fallbackOwnerId, "ownerUserId must not be null");
     }
 
-    public String resolveVerifiedActorId(String defaultActor) {
-        return TenantContextHolder.getActorContext()
-                .map(a -> a.actorUserId().toString())
+    public String resolveVerifiedOwnerId(String defaultActor) {
+        return TenantContextHolder.currentActor()
+                .map(a -> a.ownerUserId().toString())
                 .orElse(defaultActor);
     }
 }

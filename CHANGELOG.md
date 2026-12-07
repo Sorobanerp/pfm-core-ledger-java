@@ -6,11 +6,21 @@ Todas as alterações notáveis neste repositório são documentadas neste arqui
 
 ## [Unreleased]
 
-### Added
-- Migration Flyway `V3__immutable_audit_log.sql`: tabela `audit_log` append-only protegida por PostgreSQL **FORCE RLS** (`app.current_tenant_id`) e regras `DO INSTEAD NOTHING` para `UPDATE` e `DELETE` (**ADR-010**).
-- Camada hexagonal de auditoria imutável: `AuditLogEntry` (domínio puro), `AuditLogRepositoryPort` (`port/out`) e `PostgresRlsAuditLogAdapter` (`adapter/out/postgres` com Resilience4j `CircuitBreaker` + `Bulkhead`).
-- Gravação automática de trilha de auditoria (`audit_log`) com `trace_id` OpenTelemetry nos casos de uso `US-12` (`TenantAdminApplicationService`) e `US-13` (`UserProfileApplicationService`), validada via Testcontainers (`ImmutableAuditLogIT`).
-- Padronização de governança DevEx (`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`) e workflow de validação de **Conventional Commits** em Pull Requests para `develop` e `main`.
+---
+
+## [2.0.0] - 2026-12-06
+
+### Breaking Changes
+- **Domínio Single-Owner (PF / PJ):** Removidos completamente `FamilyMemberProfile`, `FamilyRole`, endpoints de família/convites (`ListFamilyMembers`, `InviteFamilyMember`, `RemoveFamilyMember`), `spending_allowance`, `invitation_token` e `max_members`.
+- Consolidado `AccountHolderProfile` (record imutável Java 25), `AccountHolderType` (`PF` | `PJ`), `SubscriptionPlan` (`FREE`, `INDIVIDUAL_PRO`, `BUSINESS_PJ`) e `AuthenticatedActorContext(tenantId, ownerUserId, holderType, platformAdmin, mfaVerified)`.
+- Migration Flyway `V7__single_owner_pf_pj_simplification.sql` adicionando `holder_type` (`PF`/`PJ`) e `document_hash` em `public.tenants` e removendo colunas legadas de convites/família em `public.tenant_members`.
+
+---
+
+## [1.0.4] - 2026-12-06
+
+### Security
+- Remediação integral dos achados High/Medium/Low do Aikido (`V6__security_definer_and_rls_hardening.sql`, digests imutáveis `@sha256:` no `Dockerfile`, `lz4-java 1.12.1`, máquina de estados terminal no `ReceiptReconciliationEngine` e autenticação criptográfica no `TenantAdminGrpcServerAdapter`).
 
 ---
 

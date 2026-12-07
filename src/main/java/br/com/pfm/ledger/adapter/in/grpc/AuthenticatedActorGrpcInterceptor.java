@@ -1,6 +1,6 @@
 package br.com.pfm.ledger.adapter.in.grpc;
 
-import br.com.pfm.ledger.domain.FamilyRole;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import io.grpc.ForwardingServerCallListener;
@@ -135,10 +135,9 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
 
             String tenantStr = claims.path("tenant_id").asString("");
             UUID tenantId = TenantContextHolder.parseValidTenantUuid(tenantStr);
-            String roleStr = claims.path("role").asString("MEMBER").trim().toUpperCase();
-            FamilyRole familyRole = FamilyRole.valueOf(roleStr);
+            AccountHolderType holderType = AccountHolderType.fromStringOrDefault(claims.path("holder_type").asString("PF"));
             boolean mfaVerified = claims.path("mfa_verified").asBoolean(false);
-            return AuthenticatedActorContext.tenantUser(tenantId, actorUserId, familyRole, mfaVerified);
+            return AuthenticatedActorContext.tenantOwner(tenantId, actorUserId, holderType, mfaVerified);
         } catch (ResponseStatusException ex) {
             throw ex;
         } catch (Exception ex) {
