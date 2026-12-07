@@ -5,10 +5,9 @@ import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.PlatformMetricsD
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.TenantSummaryDTO;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,16 +26,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Inbound gRPC / HTTP Server Adapter for SaaS Platform Administration (US-12).
- * Operates on Java 25 Virtual Threads and enforces authenticated service credentials
- * before executing any administrative tenant operation.
+ * Operates on Java 25 Virtual Threads and enforces verified platformAdmin actor context
+ * via {@link AuthenticatedActorGrpcInterceptor}.
  */
 @RestController
 @RequestMapping("/pfm.v1.TenantAdminService")
 public class TenantAdminGrpcServerAdapter {
-
-    private static final String HEADER_SERVICE_TOKEN = "X-Internal-Service-Token";
-    private static final String HEADER_AUTHORIZATION = "Authorization";
-    private static final String HEADER_USER_ROLE = "X-User-Role";
 
     private final TenantAdminUseCase adminUseCase;
     private final ExecutorService virtualExecutor;
@@ -49,32 +44,15 @@ public class TenantAdminGrpcServerAdapter {
     private void enforceAdminAuthentication() {
         RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
         if (!(attrs instanceof ServletRequestAttributes servletAttrs)) {
-            // Direct in-process invocation (e.g. unit tests) without HTTP request context
+            if (TenantContextHolder.getActorContext().isPresent() && !TenantContextHolder.isPlatformAdmin()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
+            }
             return;
         }
         HttpServletRequest request = servletAttrs.getRequest();
-        String expectedToken = System.getenv("PFM_INTERNAL_ADMIN_TOKEN");
-        String providedServiceToken = request.getHeader(HEADER_SERVICE_TOKEN);
-        String authHeader = request.getHeader(HEADER_AUTHORIZATION);
-
-        if (expectedToken != null && !expectedToken.isBlank()) {
-            String candidate = providedServiceToken;
-            if ((candidate == null || candidate.isBlank()) && authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                candidate = authHeader.substring(7).trim();
-            }
-            if (candidate == null || !MessageDigest.isEqual(
-                    expectedToken.getBytes(StandardCharsets.UTF_8),
-                    candidate.getBytes(StandardCharsets.UTF_8))) {
-                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or missing internal service authentication token");
-            }
-            return;
-        }
-
-        // When PFM_INTERNAL_ADMIN_TOKEN is not set (private VPC mesh / dev), still require explicit Bearer or PLATFORM_ADMIN role header
-        boolean hasBearer = authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7) && authHeader.length() > 7;
-        boolean hasAdminRole = "PLATFORM_ADMIN".equalsIgnoreCase(request.getHeader(HEADER_USER_ROLE));
-        if (!hasBearer && !hasAdminRole && !TenantContextHolder.isPlatformAdmin()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing authentication metadata for platform administration");
+        AuthenticatedActorContext actor = AuthenticatedActorGrpcInterceptor.verifyHttpRequestActor(request, true);
+        if (actor == null || !actor.platformAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
         }
     }
 

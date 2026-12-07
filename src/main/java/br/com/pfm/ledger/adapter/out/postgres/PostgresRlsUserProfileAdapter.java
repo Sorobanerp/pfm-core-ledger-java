@@ -216,9 +216,10 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     @Override
     public void purgeTenantDataForCryptoShredding(UUID tenantId) {
         enforceSessionContext();
-        jdbcTemplate.update("DELETE FROM card_pdf_passwords WHERE tenant_id = ?", tenantId);
-        jdbcTemplate.update("UPDATE tenants SET status = 'CRYPTO_SHREDDED', tax_id_encrypted = NULL, name = 'ANONYMIZED_TENANT' WHERE tenant_id = ?", tenantId);
-        jdbcTemplate.update("UPDATE tenant_members SET email = 'shredded@pfm.local', full_name = 'ANONYMIZED' WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.tenant_encryption_keys WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.card_pdf_passwords WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("UPDATE public.tenants SET status = 'SHREDDED', tax_id_encrypted = NULL, name = 'ANONYMIZED_TENANT' WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("UPDATE public.tenant_members SET email = 'shredded@pfm.local', full_name = 'ANONYMIZED', invitation_token = NULL WHERE tenant_id = ?", tenantId);
     }
 
     private FamilyMemberProfile mapMember(ResultSet rs) throws SQLException {

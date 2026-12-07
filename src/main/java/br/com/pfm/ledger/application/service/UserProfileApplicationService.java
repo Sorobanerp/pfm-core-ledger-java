@@ -36,6 +36,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     private final TenantSubscriptionRepositoryPort subscriptionRepository;
     private final EnvelopeEncryptionKmsPort kmsPort;
     private final AuditLogRepositoryPort auditLogRepository;
+    private final TenantSecurityPolicy securityPolicy;
 
     public UserProfileApplicationService(
             UserProfileRepositoryPort profileRepository,
@@ -43,10 +44,22 @@ public class UserProfileApplicationService implements UserProfileUseCase {
             EnvelopeEncryptionKmsPort kmsPort,
             AuditLogRepositoryPort auditLogRepository
     ) {
+        this(profileRepository, subscriptionRepository, kmsPort, auditLogRepository, new TenantSecurityPolicy());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public UserProfileApplicationService(
+            UserProfileRepositoryPort profileRepository,
+            TenantSubscriptionRepositoryPort subscriptionRepository,
+            EnvelopeEncryptionKmsPort kmsPort,
+            AuditLogRepositoryPort auditLogRepository,
+            TenantSecurityPolicy securityPolicy
+    ) {
         this.profileRepository = Objects.requireNonNull(profileRepository, "profileRepository must not be null");
         this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
         this.kmsPort = Objects.requireNonNull(kmsPort, "kmsPort must not be null");
         this.auditLogRepository = Objects.requireNonNull(auditLogRepository, "auditLogRepository must not be null");
+        this.securityPolicy = Objects.requireNonNull(securityPolicy, "securityPolicy must not be null");
     }
 
     private static String resolveTraceId() {
@@ -54,16 +67,8 @@ public class UserProfileApplicationService implements UserProfileUseCase {
         return ctx.isValid() ? ctx.getTraceId() : UUID.randomUUID().toString().replace("-", "");
     }
 
-    private static void enforceTenantAccess(UUID targetTenantId) {
-        Objects.requireNonNull(targetTenantId, "tenantId must not be null");
-        if (TenantContextHolder.isPlatformAdmin()) {
-            throw new SecurityException("Forbidden: platform administrators cannot access private user/family data (Zero-Trust LGPD)");
-        }
-        TenantContextHolder.getTenantId().ifPresent(boundTenantId -> {
-            if (!boundTenantId.equals(targetTenantId)) {
-                throw new SecurityException("Forbidden: cross-tenant profile access denied (OWASP A01)");
-            }
-        });
+    private void enforceTenantAccess(UUID targetTenantId) {
+        securityPolicy.enforceTenantAccess(targetTenantId);
     }
 
     @Override
@@ -106,7 +111,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional
     public FamilyMemberProfile inviteFamilyMember(UUID tenantId, String email, String fullName, FamilyRole role, Money allowance) {
-        enforceTenantAccess(tenantId);
+        securityPolicy.enforceInviteFamilyMemberPolicy(tenantId, role);
         Objects.requireNonNull(email, "email must not be null");
 
         // Verify quota
@@ -139,7 +144,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
         FamilyMemberProfile saved = profileRepository.saveMember(newMember);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                "OWNER",
+                securityPolicy.resolveVerifiedActorId("OWNER"),
                 "OWNER",
                 "FAMILY_MEMBER_INVITED",
                 "TENANT_MEMBER",
@@ -231,28 +236,24 @@ public class UserProfileApplicationService implements UserProfileUseCase {
     @Override
     @Transactional
     public LgpdErasureRecord requestCryptoShredding(UUID tenantId, UUID userId, String confirmationPhrase, String mfaToken) {
-        enforceTenantAccess(tenantId);
-        Objects.requireNonNull(userId, "userId must not be null");
-        if (mfaToken == null || !mfaToken.trim().matches("^[A-Za-z0-9_-]{6,64}$")) {
-            throw new IllegalArgumentException("Valid MFA token is required for LGPD crypto-shredding");
-        }
+        UUID verifiedActorUserId = securityPolicy.enforceCryptoShreddingPolicy(tenantId, userId, mfaToken);
 
-        LgpdErasureRecord record = LgpdErasureRecord.initiate(tenantId, userId, confirmationPhrase);
-        String destroyedKeyId = "arn:aws:kms:us-east-2:366476833548:key/destroyed-" + tenantId;
+        LgpdErasureRecord record = LgpdErasureRecord.initiate(tenantId, verifiedActorUserId, confirmationPhrase);
+        String destroyedKeyId = kmsPort.destroyTenantDek(tenantId);
         record.markShredded(destroyedKeyId);
 
-        // Purge tenant's sensitive data in database
+        // Purge tenant's sensitive data and DEK in database
         profileRepository.purgeTenantDataForCryptoShredding(tenantId);
         LgpdErasureRecord saved = profileRepository.saveLgpdErasureRecord(record);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                userId.toString(),
+                verifiedActorUserId.toString(),
                 "OWNER",
                 "LGPD_CRYPTO_SHREDDING_EXECUTED",
                 "KMS_KEY",
                 destroyedKeyId,
                 resolveTraceId(),
-                "{\"status\":\"CRYPTO_SHREDDED\"}"
+                "{\"status\":\"SHREDDED\"}"
         ));
         return saved;
     }
