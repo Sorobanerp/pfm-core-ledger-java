@@ -6,6 +6,7 @@ import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class TenantSecurityPolicy {
 
-    private static final String MFA_TOKEN_REGEX = "^[A-Za-z0-9_-]{6,64}$";
+    private static final Pattern MFA_CHALLENGE_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{6,64}$");
 
     public void enforceTenantAccess(UUID targetTenantId) {
         Objects.requireNonNull(targetTenantId, "tenantId must not be null");
@@ -60,7 +61,7 @@ public class TenantSecurityPolicy {
      */
     public UUID enforceCryptoShreddingPolicy(UUID targetTenantId, UUID fallbackUserId, String mfaToken) {
         enforceTenantAccess(targetTenantId);
-        if (mfaToken == null || !mfaToken.trim().matches(MFA_TOKEN_REGEX)) {
+        if (mfaToken == null || !MFA_CHALLENGE_PATTERN.matcher(mfaToken.trim()).matches()) {
             throw new AccessDeniedException("Valid MFA token is required for LGPD crypto-shredding");
         }
         Optional<AuthenticatedActorContext> actorOpt = TenantContextHolder.getActorContext();
