@@ -8,6 +8,8 @@ grpc:
 spring:
   application:
     name: pfm-core-ledger-java
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   threads:
     virtual:
       enabled: true
@@ -17,17 +19,20 @@ spring:
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: 10
+      maximum-pool-size: 8
       minimum-idle: 2
       idle-timeout: 60000
-      connection-timeout: 2000
+      connection-timeout: 3000
+      leak-detection-threshold: 10000
       keepalive-time: 30000
       max-lifetime: 600000
       auto-commit: false
       data-source-properties:
+        reWriteBatchedInserts: true
         prepareThreshold: 3
         preparedStatementCacheQueries: 256
         preparedStatementCacheSizeMiB: 5
+        tcpKeepAlive: true
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -42,6 +47,18 @@ spring:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate:
+        connection:
+          provider_disables_autocommit: true
+        jdbc:
+          batch_size: 50
+          fetch_size: 100
+        order_inserts: true
+        order_updates: true
+        query:
+          in_clause_parameter_padding: true
+        use_sql_comments: true
 
 resilience4j:
   circuitbreaker:
