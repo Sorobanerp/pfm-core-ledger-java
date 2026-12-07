@@ -29,7 +29,14 @@ public final class LedgerEntry {
         PENDING,
         CONCILED,
         MANUAL_REVIEW,
-        CANCELLED_BY_REFUND
+        CANCELLED_BY_REFUND,
+        FINALIZED,
+        REVERSED,
+        SHREDDED;
+
+        public boolean isTerminal() {
+            return this == FINALIZED || this == REVERSED || this == SHREDDED || this == CANCELLED_BY_REFUND;
+        }
     }
 
     private final UUID id;

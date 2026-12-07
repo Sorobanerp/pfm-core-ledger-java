@@ -114,7 +114,10 @@ public class UserProfileApplicationService implements UserProfileUseCase {
         securityPolicy.enforceInviteFamilyMemberPolicy(tenantId, role);
         Objects.requireNonNull(email, "email must not be null");
 
-        // Verify quota
+        // Pessimistic row-level lock prevents concurrent invitations from bypassing subscription quota
+        profileRepository.lockTenantForQuotaCheck(tenantId);
+
+        // Verify quota under lock
         List<FamilyMemberProfile> currentMembers = profileRepository.listMembersByTenantId(tenantId);
         TenantSubscription subscription = subscriptionRepository.findByTenantId(tenantId)
                 .orElseGet(() -> TenantSubscription.createDefaultTrial(tenantId));
@@ -123,11 +126,15 @@ public class UserProfileApplicationService implements UserProfileUseCase {
             throw new IllegalStateException("Max family members limit of " + subscription.getMaxMembers() + " reached for plan " + subscription.getPlan());
         }
 
-        String invitationToken = UUID.randomUUID().toString();
-        Instant expiresAt = Instant.now().plusSeconds(48L * 3600);
+        String rawInvitationToken = UUID.randomUUID().toString();
+        String hashedInvitationToken = sha256Hex(rawInvitationToken);
+        Instant now = Instant.now();
+        Instant expiresAt = now.plusSeconds(48L * 3600);
+        UUID memberId = UUID.randomUUID();
 
-        FamilyMemberProfile newMember = new FamilyMemberProfile(
-                UUID.randomUUID(),
+        // Persist ONLY the SHA-256 hash of the invitation token in the database
+        FamilyMemberProfile persistedMember = new FamilyMemberProfile(
+                memberId,
                 tenantId,
                 email,
                 email,
@@ -135,13 +142,13 @@ public class UserProfileApplicationService implements UserProfileUseCase {
                 role,
                 allowance,
                 "INVITED",
-                invitationToken,
+                hashedInvitationToken,
                 expiresAt,
-                Instant.now(),
-                Instant.now()
+                now,
+                now
         );
 
-        FamilyMemberProfile saved = profileRepository.saveMember(newMember);
+        FamilyMemberProfile saved = profileRepository.saveMember(persistedMember);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
                 securityPolicy.resolveVerifiedActorId("OWNER"),
@@ -152,7 +159,30 @@ public class UserProfileApplicationService implements UserProfileUseCase {
                 resolveTraceId(),
                 "{\"role\":\"" + role.name() + "\"}"
         ));
-        return saved;
+        // Return the one-time raw invitation token solely in the invite response object
+        return new FamilyMemberProfile(
+                saved.getId(),
+                saved.getTenantId(),
+                saved.getUserSubject(),
+                saved.getEmail(),
+                saved.getFullName(),
+                saved.getRole(),
+                saved.getSpendingAllowance(),
+                saved.getStatus(),
+                rawInvitationToken,
+                saved.getInvitationExpiresAt(),
+                saved.getCreatedAt(),
+                saved.getUpdatedAt()
+        );
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new IllegalStateException("SHA-256 hashing failed", ex);
+        }
     }
 
     @Override
@@ -191,7 +221,7 @@ public class UserProfileApplicationService implements UserProfileUseCase {
         CategoryBudgetRule saved = profileRepository.saveCategoryBudget(budget);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                "OWNER",
+                securityPolicy.resolveVerifiedActorId("OWNER"),
                 "OWNER",
                 "CATEGORY_BUDGET_SET",
                 "CATEGORY_BUDGET",

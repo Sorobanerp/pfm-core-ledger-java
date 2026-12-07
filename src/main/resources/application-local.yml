@@ -15,7 +15,7 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/pfm_core_ledger}
     username: ${DB_USERNAME:pfm_app_user}
-    password: ${DB_PASSWORD:pfm_app_secret_2026}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
@@ -27,7 +27,7 @@ spring:
     locations: classpath:db/migration
     url: ${FLYWAY_URL:${DB_URL:jdbc:postgresql://localhost:5432/pfm_core_ledger}}
     user: ${FLYWAY_USER:postgres}
-    password: ${FLYWAY_PASSWORD:postgres}
+    password: ${FLYWAY_PASSWORD:}
     baseline-on-migrate: true
   jpa:
     open-in-view: false
@@ -48,10 +48,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        include: health,info
   endpoint:
     health:
-      show-details: always
+      show-details: never
   tracing:
     sampling:
       probability: 0.0

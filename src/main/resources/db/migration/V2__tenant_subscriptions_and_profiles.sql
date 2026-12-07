@@ -5,15 +5,20 @@
 -- Precision: NUMERIC(19,4) for monetary caps and spending allowances (RN06)
 -- ============================================================================
 
--- 1. Helper function for platform admin session check
-CREATE OR REPLACE FUNCTION is_platform_admin() RETURNS BOOLEAN AS $$
+-- 1. Helper function for platform admin session check (hardened search_path)
+CREATE OR REPLACE FUNCTION public.is_platform_admin() RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
 BEGIN
-    RETURN COALESCE(current_setting('app.is_platform_admin', true), 'false') = 'true';
+    RETURN pg_catalog.lower(COALESCE(pg_catalog.current_setting('app.is_platform_admin', true), 'false')) = 'true';
 EXCEPTION
     WHEN OTHERS THEN
         RETURN FALSE;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+$$;
 
 -- 2. Alter tenants table for plan & metadata
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS plan VARCHAR(32) NOT NULL DEFAULT 'FREE';

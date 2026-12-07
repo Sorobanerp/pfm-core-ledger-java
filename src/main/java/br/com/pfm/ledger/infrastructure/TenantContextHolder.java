@@ -65,6 +65,11 @@ public final class TenantContextHolder {
         return Optional.empty();
     }
 
+    /** Alias for {@link #getActorContext()} returning the immutable verified actor in the active ScopedValue scope. */
+    public static Optional<AuthenticatedActorContext> currentActor() {
+        return getActorContext();
+    }
+
     public static AuthenticatedActorContext requireActorContext() {
         return getActorContext()
                 .orElseThrow(() -> new IllegalStateException("No AuthenticatedActorContext bound to current Java 25 ScopedValue scope"));

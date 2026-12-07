@@ -7,6 +7,7 @@ import br.com.pfm.ledger.domain.AuditLogEntry;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
 import br.com.pfm.ledger.domain.TenantSubscription;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import java.util.List;
@@ -38,6 +39,12 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
         return ctx.isValid() ? ctx.getTraceId() : UUID.randomUUID().toString().replace("-", "");
     }
 
+    private static String resolveAuthenticatedAdminActorId() {
+        return TenantContextHolder.currentActor()
+                .map(actor -> actor.actorUserId().toString())
+                .orElse("PLATFORM_ADMIN");
+    }
+
     @Override
     @Transactional(readOnly = true)
     public List<TenantSummaryDTO> listTenants(int pageSize, String pageToken, String statusFilter, String planFilter) {
@@ -58,7 +65,7 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
         subscriptionRepository.updateTenantPlan(tenantId, newPlan);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                "PLATFORM_ADMIN",
+                resolveAuthenticatedAdminActorId(),
                 "PLATFORM_ADMIN",
                 "TENANT_PLAN_CHANGED",
                 "SUBSCRIPTION",
@@ -85,7 +92,7 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
         subscriptionRepository.updateSubscriptionStatus(tenantId, newStatus, reason);
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                "PLATFORM_ADMIN",
+                resolveAuthenticatedAdminActorId(),
                 "PLATFORM_ADMIN",
                 "SUBSCRIPTION_STATUS_UPDATED",
                 "SUBSCRIPTION",
@@ -115,7 +122,7 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
 
         auditLogRepository.append(AuditLogEntry.of(
                 tenantId,
-                "PLATFORM_ADMIN",
+                resolveAuthenticatedAdminActorId(),
                 "PLATFORM_ADMIN",
                 "TENANT_CREATED",
                 "TENANT",

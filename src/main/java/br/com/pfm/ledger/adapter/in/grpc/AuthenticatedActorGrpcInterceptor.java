@@ -147,33 +147,23 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
     }
 
     public static AuthenticatedActorContext verifyHttpRequestActor(HttpServletRequest request, boolean requireAdmin) {
-        String authHeader = request.getHeader("Authorization");
-        String serviceToken = request.getHeader("X-Internal-Service-Token");
-        String jwtSecret = resolveConfiguredSecret();
+        String authHeader = request != null ? request.getHeader("Authorization") : null;
+        String serviceToken = request != null ? request.getHeader("X-Internal-Service-Token") : null;
 
-        if (authHeader != null && !authHeader.isBlank() || serviceToken != null && !serviceToken.isBlank()) {
-            if (jwtSecret != null && !jwtSecret.isBlank()) {
-                AuthenticatedActorContext actor = authenticateBearerOrServiceToken(authHeader, serviceToken);
-                if (requireAdmin && !actor.platformAdmin()) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
-                }
-                return actor;
-            }
+        AuthenticatedActorContext actor = null;
+        if ((authHeader != null && !authHeader.isBlank()) || (serviceToken != null && !serviceToken.isBlank())) {
+            actor = authenticateBearerOrServiceToken(authHeader, serviceToken);
+        } else {
+            actor = TenantContextHolder.currentActor().orElse(null);
         }
 
-        // Strict fallback when running inside private VPC mesh / local tests without explicit secret env
-        String expectedAdminToken = System.getenv("PFM_INTERNAL_ADMIN_TOKEN");
-        if (expectedAdminToken != null && !expectedAdminToken.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing or invalid internal authentication token");
+        if (actor == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing cryptographic authentication token");
         }
-        if (requireAdmin) {
-            boolean hasAdminRole = "PLATFORM_ADMIN".equalsIgnoreCase(request.getHeader("X-User-Role"));
-            if (!hasAdminRole && !TenantContextHolder.isPlatformAdmin()) {
-                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing authentication metadata for platform administration");
-            }
-            return AuthenticatedActorContext.platformAdmin(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        if (requireAdmin && !actor.platformAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
         }
-        return TenantContextHolder.getActorContext().orElse(null);
+        return actor;
     }
 
     private static String resolveConfiguredSecret() {
