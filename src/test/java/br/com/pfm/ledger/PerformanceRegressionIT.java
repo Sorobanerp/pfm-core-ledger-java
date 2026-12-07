@@ -98,7 +98,7 @@ class PerformanceRegressionIT {
                 : dataSource;
         this.harness = new CountingHarness(rawTarget);
 
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
                             "INSERT INTO tenants (id, tenant_id, name, monthly_net_income) VALUES (?, ?, ?, 15000.0000) ON CONFLICT (tenant_id) DO NOTHING",
@@ -123,7 +123,7 @@ class PerformanceRegressionIT {
     void rlsSetConfigExecutesOncePerTransaction() throws Exception {
         harness.reset();
 
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> {
                     harness.ledgerAdapter.findAllCreditCards();
                     harness.ledgerAdapter.findTenantMonthlyNetIncome(TENANT_PERF);
@@ -144,7 +144,7 @@ class PerformanceRegressionIT {
     @DisplayName("RN01 12x Installment Batch: 12 schedules insert in 1 JDBC batch (zero N+1)")
     void installmentSchedulesUseSingleJdbcBatch() throws Exception {
         UUID parentId = UUID.randomUUID();
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     ledgerAdapter.save(newEntry(parentId, "idem-inst-" + parentId, LedgerEntry.EntryDirection.DEBIT, "1200.00", Instant.now()));
                     return null;
@@ -171,7 +171,7 @@ class PerformanceRegressionIT {
         }
 
         harness.reset();
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> {
                     harness.ledgerAdapter.saveInstallmentSchedules(schedules);
                     return null;
@@ -186,7 +186,7 @@ class PerformanceRegressionIT {
                 .as("Total round-trips <= 2 (1 set_config + 1 batch INSERT)")
                 .isLessThanOrEqualTo(2);
 
-        List<InstallmentSchedule> persisted = TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        List<InstallmentSchedule> persisted = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> ledgerAdapter.findInstallmentSchedulesByParent(parentId))
         );
         assertThat(persisted).hasSize(12);
@@ -210,7 +210,7 @@ class PerformanceRegressionIT {
         }
 
         harness.reset();
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> {
                     harness.ledgerAdapter.saveReceiptItems(items);
                     return null;
@@ -221,7 +221,7 @@ class PerformanceRegressionIT {
 
         harness.reset();
         Map<String, ReceiptReconciliationEngine.HistoricalEanPrice> prices =
-                TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+                TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                         harness.txTemplate.execute(status -> harness.ledgerAdapter.findLatestPricesByEan(eans))
                 );
 
@@ -236,7 +236,7 @@ class PerformanceRegressionIT {
     @DisplayName("CQRS Keyset Pagination + Consolidated Balance + EXPLAIN ANALYZE use V5 indexes")
     void keysetPaginationAndExplainAnalyzeIndexes() throws Exception {
         Instant baseTime = Instant.parse("2026-01-01T00:00:00Z");
-        TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     for (int i = 0; i < 45; i++) {
                         UUID id = UUID.randomUUID();
@@ -251,7 +251,7 @@ class PerformanceRegressionIT {
 
         // Page 1 & Page 2 via Keyset Pagination (no duplicates, deterministic order, <= 2 SQL each)
         harness.reset();
-        List<LedgerEntry> page1 = TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        List<LedgerEntry> page1 = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> harness.ledgerAdapter.findPageByKeyset(TENANT_PERF, null, null, 20))
         );
         assertThat(page1).hasSize(20);
@@ -259,7 +259,7 @@ class PerformanceRegressionIT {
 
         LedgerEntry lastOfPage1 = page1.getLast();
         harness.reset();
-        List<LedgerEntry> page2 = TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        List<LedgerEntry> page2 = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> harness.ledgerAdapter.findPageByKeyset(
                         TENANT_PERF, lastOfPage1.createdAt(), lastOfPage1.id(), 20))
         );
@@ -271,7 +271,7 @@ class PerformanceRegressionIT {
         page2.forEach(e -> assertThat(seen.add(e.id())).isTrue());
 
         // EXPLAIN (ANALYZE, BUFFERS) verifies V5 keyset index is used when seqscan disabled
-        String explainPlan = TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        String explainPlan = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.execute("SET LOCAL enable_seqscan = off");
                     List<String> lines = jdbcTemplate.queryForList(
@@ -290,7 +290,7 @@ class PerformanceRegressionIT {
 
         // Consolidated balance single-query check
         harness.reset();
-        ConsolidatedBalanceProjection balance = TenantContextHolder.callWithTenant(TENANT_PERF, () ->
+        ConsolidatedBalanceProjection balance = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_PERF, TENANT_PERF, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 harness.txTemplate.execute(status -> harness.ledgerAdapter.findConsolidatedBalance(TENANT_PERF))
         );
         assertThat(balance.entryCount()).isGreaterThanOrEqualTo(45L);
@@ -301,7 +301,7 @@ class PerformanceRegressionIT {
     @DisplayName("Platform Metrics executes in 1 SQL round-trip instead of 6 COUNT queries")
     void platformMetricsSingleQuery() throws Exception {
         harness.reset();
-        var metrics = TenantContextHolder.callAsPlatformAdmin(() ->
+        var metrics = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.platformAdmin(java.util.UUID.randomUUID()), () ->
                 harness.txTemplate.execute(status -> harness.subscriptionAdapter.calculatePlatformMetrics())
         );
         assertThat(metrics).isNotNull();
@@ -316,7 +316,7 @@ class PerformanceRegressionIT {
     void virtualThreadsConcurrentPostingsZeroLostUpdates() throws Exception {
         UUID concurrentTenant = UUID.randomUUID();
         UUID concurrentAccount = UUID.randomUUID();
-        TenantContextHolder.callWithTenant(concurrentTenant, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(concurrentTenant, concurrentTenant, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
                             "INSERT INTO tenants (id, tenant_id, name) VALUES (?, ?, 'VT Tenant') ON CONFLICT (tenant_id) DO NOTHING",
@@ -338,7 +338,7 @@ class PerformanceRegressionIT {
                 futures.add(vtExecutor.submit(() -> {
                     assertThat(Thread.currentThread().isVirtual()).isTrue();
                     UUID entryId = UUID.randomUUID();
-                    return TenantContextHolder.callWithTenant(concurrentTenant, () ->
+                    return TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(concurrentTenant, concurrentTenant, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                             transactionTemplate.execute(status -> {
                                 ledgerAdapter.save(new LedgerEntry(
                                         entryId, concurrentTenant, concurrentAccount, null,
@@ -358,7 +358,7 @@ class PerformanceRegressionIT {
             }
         }
 
-        ConsolidatedBalanceProjection balance = TenantContextHolder.callWithTenant(concurrentTenant, () ->
+        ConsolidatedBalanceProjection balance = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(concurrentTenant, concurrentTenant, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> ledgerAdapter.findConsolidatedBalance(concurrentTenant))
         );
         assertThat(balance.entryCount()).isEqualTo(threadCount);

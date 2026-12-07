@@ -3,11 +3,13 @@ package br.com.pfm.ledger.adapter.out.postgres;
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.PlatformMetricsDTO;
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.TenantSummaryDTO;
 import br.com.pfm.ledger.application.port.out.TenantSubscriptionRepositoryPort;
+import br.com.pfm.ledger.application.service.AccessDeniedException;
 import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
 import br.com.pfm.ledger.domain.TenantSubscription;
 import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -155,6 +157,9 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
 
     @Override
     public void bootstrapTenant(UUID tenantId, String tenantName, String ownerEmail, SubscriptionPlan plan) {
+        if (!TenantContextHolder.isPlatformAdmin()) {
+            throw new AccessDeniedException("Forbidden: bootstrapTenant requires verified PLATFORM_ADMIN privileges");
+        }
         String safeUuid = UUID.fromString(tenantId.toString()).toString();
         RlsTenantJdbcInterceptor.ensureTransactionRlsContext(jdbcTemplate, tenantId, true);
 

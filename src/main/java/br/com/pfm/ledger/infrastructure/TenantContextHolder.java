@@ -8,8 +8,9 @@ import org.slf4j.MDC;
 
 /**
  * Zero-Trust Multitenancy & Actor Context Holder using Java 25 LTS {@link ScopedValue} (ADR-006 / RN05).
- * Enforces strict UUID validation, denies mid-scope cross-tenant overwrites and platform-admin privilege
- * escalation, and guarantees deterministic MDC restoration in {@code finally} blocks across Virtual Threads.
+ * Exposes ONLY {@link #callWithActor} and {@link #runWithActor} accepting an immutable,
+ * cryptographically verified {@link AuthenticatedActorContext}. Denies mid-scope cross-tenant
+ * overwrites and privilege escalation, and guarantees deterministic MDC restoration.
  */
 public final class TenantContextHolder {
 
@@ -65,7 +66,6 @@ public final class TenantContextHolder {
         return Optional.empty();
     }
 
-    /** Alias for {@link #getActorContext()} returning the immutable verified actor in the active ScopedValue scope. */
     public static Optional<AuthenticatedActorContext> currentActor() {
         return getActorContext();
     }
@@ -141,43 +141,5 @@ public final class TenantContextHolder {
         } finally {
             TraceContext.restore(TraceContext.MDC_TENANT_ID, previous);
         }
-    }
-
-    public static void runWithTenant(UUID tenantId, Runnable action) {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
-        Objects.requireNonNull(action, "action must not be null");
-        guardNoCrossTenantOverwrite(tenantId);
-        String previous = MDC.get(TraceContext.MDC_TENANT_ID);
-        MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
-        try {
-            ScopedValue.where(CURRENT_TENANT, tenantId).run(action);
-        } finally {
-            TraceContext.restore(TraceContext.MDC_TENANT_ID, previous);
-        }
-    }
-
-    public static <T> T callWithTenant(UUID tenantId, Callable<T> callable) throws Exception {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
-        Objects.requireNonNull(callable, "callable must not be null");
-        guardNoCrossTenantOverwrite(tenantId);
-        String previous = MDC.get(TraceContext.MDC_TENANT_ID);
-        MDC.put(TraceContext.MDC_TENANT_ID, tenantId.toString());
-        try {
-            return ScopedValue.where(CURRENT_TENANT, tenantId).call(callable::call);
-        } finally {
-            TraceContext.restore(TraceContext.MDC_TENANT_ID, previous);
-        }
-    }
-
-    public static void runAsPlatformAdmin(Runnable action) {
-        Objects.requireNonNull(action, "action must not be null");
-        guardNoPrivilegeEscalation(true);
-        ScopedValue.where(IS_PLATFORM_ADMIN, true).run(action);
-    }
-
-    public static <T> T callAsPlatformAdmin(Callable<T> callable) throws Exception {
-        Objects.requireNonNull(callable, "callable must not be null");
-        guardNoPrivilegeEscalation(true);
-        return ScopedValue.where(IS_PLATFORM_ADMIN, true).call(callable::call);
     }
 }

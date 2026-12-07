@@ -16,6 +16,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Inbound gRPC / HTTP Server Adapter for Single-Owner (PF / PJ) Account Profile, Budgets & LGPD.
@@ -45,17 +47,14 @@ public class UserProfileGrpcServerAdapter {
         if (attrs instanceof ServletRequestAttributes servletAttrs) {
             return AuthenticatedActorGrpcInterceptor.verifyHttpRequestActor(servletAttrs.getRequest(), false);
         }
-        return TenantContextHolder.currentActor().orElse(null);
+        return TenantContextHolder.currentActor()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Missing cryptographic authentication token"));
     }
 
     private <T> T executeInVerifiedScope(UUID fallbackTenantId, Callable<T> action) throws Exception {
         AuthenticatedActorContext verifiedActor = resolveVerifiedActor();
-        Future<T> future = virtualExecutor.submit(() -> {
-            if (verifiedActor != null) {
-                return TenantContextHolder.callWithActor(verifiedActor, action);
-            }
-            return TenantContextHolder.callWithTenant(fallbackTenantId, action);
-        });
+        Future<T> future = virtualExecutor.submit(() -> TenantContextHolder.callWithActor(verifiedActor, action));
         return future.get();
     }
 

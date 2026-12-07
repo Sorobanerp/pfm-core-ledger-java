@@ -2,6 +2,8 @@ package br.com.pfm.ledger.adapter.in.kafka;
 
 import br.com.pfm.ledger.application.port.in.LedgerOperationsUseCase;
 import br.com.pfm.ledger.application.port.in.LedgerOperationsUseCase.CategorizedEventCommand;
+import br.com.pfm.ledger.domain.AccountHolderType;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.ObservabilityLgpdSanitizer;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import tools.jackson.databind.JsonNode;
@@ -186,7 +188,9 @@ public class RedpandaCategorizedConsumerLoop {
                     instTotal
             );
             String finalTraceparent = traceparent;
-            TenantContextHolder.callWithTenant(tenantId, () -> {
+            AuthenticatedActorContext kafkaActor = AuthenticatedActorContext.tenantOwner(
+                    tenantId, tenantId, AccountHolderType.PF, false);
+            TenantContextHolder.callWithActor(kafkaActor, () -> {
                 var result = operations.commitCategorizedEvent(tenantId, cmd);
                 log.info("Committed tx.categorized event id={} idempotencyKey={} category={}/{} replay={} traceparent={}",
                         result.entry().id(), idempotencyKey, categoryCode, subcategoryCode,

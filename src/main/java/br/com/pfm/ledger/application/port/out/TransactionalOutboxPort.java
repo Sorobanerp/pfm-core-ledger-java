@@ -53,4 +53,8 @@ public interface TransactionalOutboxPort {
 
     default void markEventPublished(UUID eventId, Instant publishedAt) {
     }
+
+    default boolean isTenantCryptoShredded(UUID tenantId) {
+        return false;
+    }
 }

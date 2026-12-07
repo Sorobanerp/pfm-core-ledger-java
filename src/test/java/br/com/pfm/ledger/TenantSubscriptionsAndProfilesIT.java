@@ -79,7 +79,7 @@ class TenantSubscriptionsAndProfilesIT {
     }
 
     private void seedTenant(UUID tenantId, String name, String holderType, String plan) throws Exception {
-        TenantContextHolder.callWithTenant(tenantId, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update("""
                             INSERT INTO tenants (id, tenant_id, name, holder_type, base_currency, monthly_net_income, status, plan)
@@ -94,20 +94,20 @@ class TenantSubscriptionsAndProfilesIT {
     @Test
     @DisplayName("SaaS Admin: Platform admin lists PF/PJ tenants and changes plans without seeing private PII")
     void testTenantAdminPlanAndMetrics() throws Exception {
-        List<TenantSummaryDTO> tenants = TenantContextHolder.callAsPlatformAdmin(() ->
+        List<TenantSummaryDTO> tenants = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.platformAdmin(java.util.UUID.randomUUID()), () ->
                 adminUseCase.listTenants(20, null, null, null));
         assertThat(tenants).hasSizeGreaterThanOrEqualTo(2);
 
-        TenantSummaryDTO updated = TenantContextHolder.callAsPlatformAdmin(() ->
+        TenantSummaryDTO updated = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.platformAdmin(java.util.UUID.randomUUID()), () ->
                 adminUseCase.changeTenantPlan(TENANT_1, SubscriptionPlan.BUSINESS_PJ));
         assertThat(updated.plan()).isEqualTo(SubscriptionPlan.BUSINESS_PJ);
         assertThat(updated.maxCards()).isEqualTo(20);
 
-        TenantSummaryDTO statusUpdated = TenantContextHolder.callAsPlatformAdmin(() ->
+        TenantSummaryDTO statusUpdated = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.platformAdmin(java.util.UUID.randomUUID()), () ->
                 adminUseCase.updateSubscriptionStatus(TENANT_2, SubscriptionStatus.PAST_DUE, "Cartao recusado"));
         assertThat(statusUpdated.status()).isEqualTo(SubscriptionStatus.PAST_DUE);
 
-        PlatformMetricsDTO metrics = TenantContextHolder.callAsPlatformAdmin(() ->
+        PlatformMetricsDTO metrics = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.platformAdmin(java.util.UUID.randomUUID()), () ->
                 adminUseCase.getPlatformMetrics("ALL"));
         assertThat(metrics.totalTenants()).isGreaterThanOrEqualTo(2);
     }
@@ -115,24 +115,24 @@ class TenantSubscriptionsAndProfilesIT {
     @Test
     @DisplayName("Single-Owner Profile & Budgets: RLS strictly isolates category budgets and PF/PJ profile between tenants")
     void testUserProfileAndBudgetRlsIsolation() throws Exception {
-        CategoryBudgetRule budget1 = TenantContextHolder.callWithTenant(TENANT_1, () ->
+        CategoryBudgetRule budget1 = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.setCategoryBudget(TENANT_1, "ALIMENTACAO", "Supermercado", Money.brl("1500.0000"), 80));
         assertThat(budget1.getMonthlyCap().amount()).isEqualTo(new BigDecimal("1500.0000"));
 
-        TenantContextHolder.callWithTenant(TENANT_2, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_2, TENANT_2, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.setCategoryBudget(TENANT_2, "TRANSPORTE", "Combustível", Money.brl("500.0000"), 80));
 
-        List<CategoryBudgetRule> tenant1Budgets = TenantContextHolder.callWithTenant(TENANT_1, () ->
+        List<CategoryBudgetRule> tenant1Budgets = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.getCategoryBudgets(TENANT_1));
         assertThat(tenant1Budgets).hasSize(1);
         assertThat(tenant1Budgets.getFirst().getCategoryId()).isEqualTo("ALIMENTACAO");
 
-        List<CategoryBudgetRule> tenant2Budgets = TenantContextHolder.callWithTenant(TENANT_2, () ->
+        List<CategoryBudgetRule> tenant2Budgets = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_2, TENANT_2, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.getCategoryBudgets(TENANT_2));
         assertThat(tenant2Budgets).hasSize(1);
         assertThat(tenant2Budgets.getFirst().getCategoryId()).isEqualTo("TRANSPORTE");
 
-        AccountHolderProfile updated = TenantContextHolder.callWithTenant(TENANT_1, () ->
+        AccountHolderProfile updated = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.updateUserProfile(TENANT_1, "owner-pf", "Silva Consultoria", AccountHolderType.PJ));
         assertThat(updated.holderType()).isEqualTo(AccountHolderType.PJ);
         assertThat(updated.displayName()).isEqualTo("Silva Consultoria");
@@ -141,14 +141,14 @@ class TenantSubscriptionsAndProfilesIT {
     @Test
     @DisplayName("LGPD: Export data and Crypto-Shredding with irreversibility")
     void testLgpdExportAndCryptoShredding() throws Exception {
-        ExportDataResult exportResult = TenantContextHolder.callWithTenant(TENANT_1, () ->
+        ExportDataResult exportResult = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.exportUserData(TENANT_1, UUID.randomUUID(), "JSON"));
         assertThat(exportResult.downloadUrl()).contains("s3.us-east-2.amazonaws.com");
         assertThat(exportResult.checksumSha256()).hasSize(64);
 
-        LgpdErasureRecord record = TenantContextHolder.callWithTenant(TENANT_1, () ->
+        LgpdErasureRecord record = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 userProfileUseCase.requestCryptoShredding(
-                        TENANT_1, UUID.randomUUID(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "mfa-123456"));
+                        TENANT_1, TENANT_1, "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "mfa-123456"));
         assertThat(record.getStatus()).isEqualTo("CRYPTO_SHREDDED");
         assertThat(record.getDestroyedKeyId()).contains("arn:aws:kms");
     }

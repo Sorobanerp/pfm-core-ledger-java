@@ -139,9 +139,7 @@ public class TenantAdminGrpcServerAdapter {
 
         Future<TenantSummaryDTO> future = virtualExecutor.submit(() ->
                 TenantContextHolder.callWithActor(adminActor, () ->
-                        TenantContextHolder.callWithTenant(tenantId, () ->
-                                adminUseCase.createTenant(tenantId, tenantName, ownerEmail, plan)
-                        )
+                        adminUseCase.createTenant(tenantId, tenantName, ownerEmail, plan)
                 )
         );
         return future.get();

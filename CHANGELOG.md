@@ -8,6 +8,15 @@ Todas as alterações notáveis neste repositório são documentadas neste arqui
 
 ---
 
+## [2.0.1] - 2026-12-06
+
+### Security
+- **Eliminação física de sinks não autenticados:** Removidos definitivamente `callWithTenant`, `runWithTenant`, `callAsPlatformAdmin` e `runAsPlatformAdmin` de `TenantContextHolder` (`0` ocorrências em `src/`), mantendo exclusivamente `callWithActor` / `runWithActor` via `ScopedValue<AuthenticatedActorContext>`.
+- Endurecidos `CoreLedgerGrpcServerAdapter`, `LedgerOperationsRestController` e `UserProfileGrpcServerAdapter` exigindo `AuthenticatedActorContext` criptograficamente verificado (`401 Unauthorized` / `403 Forbidden` em divergência de `tenantId`).
+- Bloqueio ativo de leitura de `ledger_entries` (`PostgresRlsLedgerRepositoryAdapter`) e publicação de `outbox_events` (`OutboxRelayScheduler`) para tenants `CRYPTO_SHREDDED`, além de exigência de `PLATFORM_ADMIN` em `PostgresRlsTenantSubscriptionAdapter.bootstrapTenant`.
+
+---
+
 ## [2.0.0] - 2026-12-06
 
 ### Breaking Changes

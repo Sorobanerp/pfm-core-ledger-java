@@ -1,7 +1,9 @@
 package br.com.pfm.ledger.adapter.in;
 
 import br.com.pfm.ledger.application.port.in.RecordLedgerEntryUseCase;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.LedgerEntry;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
@@ -27,18 +29,16 @@ public class LedgerInboundAdapter {
     @Retry(name = "coreLedger")
     @Bulkhead(name = "coreLedger")
     public LedgerEntry handleRecordEntry(UUID authenticatedTenantId, LedgerEntry entry) throws Exception {
-        return TenantContextHolder.callWithTenant(
-                authenticatedTenantId,
-                () -> recordLedgerEntryUseCase.recordEntry(entry)
-        );
+        AuthenticatedActorContext actor = AuthenticatedActorContext.tenantOwner(
+                authenticatedTenantId, authenticatedTenantId, AccountHolderType.PF, false);
+        return TenantContextHolder.callWithActor(actor, () -> recordLedgerEntryUseCase.recordEntry(entry));
     }
 
     @CircuitBreaker(name = "coreLedger")
     @Bulkhead(name = "coreLedger")
     public List<LedgerEntry> handleQueryTenantEntries(UUID authenticatedTenantId) throws Exception {
-        return TenantContextHolder.callWithTenant(
-                authenticatedTenantId,
-                recordLedgerEntryUseCase::findAllForCurrentTenant
-        );
+        AuthenticatedActorContext actor = AuthenticatedActorContext.tenantOwner(
+                authenticatedTenantId, authenticatedTenantId, AccountHolderType.PF, false);
+        return TenantContextHolder.callWithActor(actor, recordLedgerEntryUseCase::findAllForCurrentTenant);
     }
 }
