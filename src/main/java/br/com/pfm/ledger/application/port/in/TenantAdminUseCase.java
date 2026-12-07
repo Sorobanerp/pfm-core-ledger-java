@@ -1,5 +1,6 @@
 package br.com.pfm.ledger.application.port.in;
 
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
 import java.time.Instant;
@@ -7,17 +8,16 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Inbound Port for SaaS Platform Administration (US-12).
- * Exposes tenant governance, subscription management, and platform-level metrics.
+ * Inbound Port for SaaS Platform Administration (Single-Owner PF / PJ).
  */
 public interface TenantAdminUseCase {
 
     record TenantSummaryDTO(
             UUID tenantId,
-            String name,
+            String displayName,
+            AccountHolderType holderType,
             SubscriptionPlan plan,
             SubscriptionStatus status,
-            int maxMembers,
             int maxCards,
             int monthlyPdfQuota,
             int usedPdfQuota,

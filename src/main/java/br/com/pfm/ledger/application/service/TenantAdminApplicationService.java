@@ -41,7 +41,7 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
 
     private static String resolveAuthenticatedAdminActorId() {
         return TenantContextHolder.currentActor()
-                .map(actor -> actor.actorUserId().toString())
+                .map(actor -> actor.ownerUserId().toString())
                 .orElse("PLATFORM_ADMIN");
     }
 
@@ -109,8 +109,8 @@ public class TenantAdminApplicationService implements TenantAdminUseCase {
     @Transactional
     public TenantSummaryDTO createTenant(UUID tenantId, String tenantName, String ownerEmail, SubscriptionPlan plan) {
         Objects.requireNonNull(tenantId, "tenantId must not be null");
-        SubscriptionPlan effectivePlan = plan != null ? plan : SubscriptionPlan.FAMILY_PLUS;
-        String effectiveName = (tenantName != null && !tenantName.isBlank()) ? tenantName : "Familia PFM";
+        SubscriptionPlan effectivePlan = plan != null ? plan : SubscriptionPlan.INDIVIDUAL_PRO;
+        String effectiveName = (tenantName != null && !tenantName.isBlank()) ? tenantName : "Conta PFM";
 
         subscriptionRepository.bootstrapTenant(tenantId, effectiveName, ownerEmail, effectivePlan);
         TenantSubscription subscription = subscriptionRepository.findByTenantId(tenantId)

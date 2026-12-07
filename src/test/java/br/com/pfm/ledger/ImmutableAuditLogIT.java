@@ -5,8 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase;
 import br.com.pfm.ledger.application.port.in.UserProfileUseCase;
 import br.com.pfm.ledger.application.port.out.AuditLogRepositoryPort;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.AuditLogEntry;
-import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
@@ -96,48 +96,36 @@ class ImmutableAuditLogIT {
     @DisplayName("ADR-010: US-12 & US-13 actions record immutable audit_log entries isolated by RLS")
     void shouldRecordImmutableAuditLogAndEnforceRls() throws Exception {
         TenantContextHolder.callWithTenant(TENANT_1, () -> {
-            // US-12: Upgrade Tenant 1 to FAMILY_PLUS
-            tenantAdminUseCase.changeTenantPlan(TENANT_1, SubscriptionPlan.FAMILY_PLUS);
-
-            // US-13: Invite member and set category budget for Tenant 1
-            userProfileUseCase.inviteFamilyMember(
-                    TENANT_1, "familia@pfm.local", "Membro Teste", FamilyRole.MEMBER, Money.of("1500.0000", "BRL")
-            );
+            tenantAdminUseCase.changeTenantPlan(TENANT_1, SubscriptionPlan.BUSINESS_PJ);
             userProfileUseCase.setCategoryBudget(
                     TENANT_1, "ALIMENTACAO", "Alimentação", Money.of("2000.0000", "BRL"), 80
             );
             return null;
         });
 
-        // Verify Tenant 1 has 3 audit entries with non-blank trace_id
         List<AuditLogEntry> tenant1Logs = TenantContextHolder.callWithTenant(
                 TENANT_1, () -> auditLogRepository.findByTenantId(TENANT_1)
         );
-        assertThat(tenant1Logs).hasSizeGreaterThanOrEqualTo(3);
+        assertThat(tenant1Logs).hasSizeGreaterThanOrEqualTo(2);
         assertThat(tenant1Logs)
                 .extracting(AuditLogEntry::action)
-                .contains("TENANT_PLAN_CHANGED", "FAMILY_MEMBER_INVITED", "CATEGORY_BUDGET_SET");
+                .contains("TENANT_PLAN_CHANGED", "CATEGORY_BUDGET_SET");
         assertThat(tenant1Logs).allSatisfy(entry -> assertThat(entry.traceId()).isNotBlank());
 
-        // Verify Tenant 2 cannot see Tenant 1's audit entries via RLS
         List<AuditLogEntry> tenant2Logs = TenantContextHolder.callWithTenant(
                 TENANT_2, () -> auditLogRepository.findByTenantId(TENANT_2)
         );
         assertThat(tenant2Logs).isEmpty();
 
-        // Exercise remaining US-13 operations for full coverage
         TenantContextHolder.callWithTenant(TENANT_1, () -> {
-            var updated = userProfileUseCase.updateUserProfile(TENANT_1, "owner-1", "Titular Atualizado");
-            assertThat(updated.getFullName()).isEqualTo("Titular Atualizado");
+            var updated = userProfileUseCase.updateUserProfile(TENANT_1, "owner-1", "Titular Atualizado", AccountHolderType.PJ);
+            assertThat(updated.displayName()).isEqualTo("Titular Atualizado");
             var budgets = userProfileUseCase.getCategoryBudgets(TENANT_1);
             assertThat(budgets).isNotEmpty();
-            var exported = userProfileUseCase.exportUserData(TENANT_1, updated.getId(), "JSON");
+            var exported = userProfileUseCase.exportUserData(TENANT_1, updated.ownerUserId(), "JSON");
             assertThat(exported.checksumSha256()).isNotBlank();
-            var members = userProfileUseCase.listFamilyMembers(TENANT_1);
-            assertThat(members).isNotEmpty();
-            userProfileUseCase.removeFamilyMember(TENANT_1, members.getFirst().getId());
             var erasure = userProfileUseCase.requestCryptoShredding(
-                    TENANT_1, updated.getId(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"
+                    TENANT_1, updated.ownerUserId(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"
             );
             assertThat(erasure.getDestroyedKeyId()).contains(TENANT_1.toString());
             return null;

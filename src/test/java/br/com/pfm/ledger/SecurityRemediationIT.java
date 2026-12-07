@@ -8,9 +8,8 @@ import br.com.pfm.ledger.application.port.out.EnvelopeEncryptionKmsPort;
 import br.com.pfm.ledger.application.service.AccessDeniedException;
 import br.com.pfm.ledger.application.service.TenantAdminApplicationService;
 import br.com.pfm.ledger.application.service.UserProfileApplicationService;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.AuditLogEntry;
-import br.com.pfm.ledger.domain.FamilyMemberProfile;
-import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.IllegalStateTransitionException;
 import br.com.pfm.ledger.domain.LedgerEntry;
 import br.com.pfm.ledger.domain.Money;
@@ -19,19 +18,11 @@ import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,10 +36,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * End-to-end AppSec & Core Banking Security Regression Suite (v1.0.4) backed by PostgreSQL 16.
- * Validates RBAC privilege-escalation guards, pessimistic FOR UPDATE quota locking,
- * SHA-256 invitation token hashing, MFA-enforced crypto-shredding, terminal FSM transitions,
- * real operator audit identity, and hardened SECURITY DEFINER search_path.
+ * End-to-end AppSec & Core Banking Security Regression Suite (v2.0.0 Single-Owner PF/PJ)
+ * backed by PostgreSQL 16 Testcontainers.
  */
 @SpringBootTest
 @Testcontainers
@@ -92,119 +81,29 @@ class SecurityRemediationIT {
     private TransactionTemplate transactionTemplate;
 
     @Test
-    @DisplayName("RBAC: MEMBER cannot invite users and OWNER cannot invite as OWNER")
-    void rbacInvitePrivilegeEscalationDenied() throws Exception {
-        UUID tenantId = UUID.randomUUID();
-        seedTenantWithPlan(tenantId, SubscriptionPlan.FAMILY_PLUS, 5);
-
-        AuthenticatedActorContext memberActor =
-                AuthenticatedActorContext.tenantUser(tenantId, UUID.randomUUID(), FamilyRole.MEMBER, true);
-        TenantContextHolder.callWithActor(memberActor, () -> {
-            assertThatThrownBy(() -> userProfileService.inviteFamilyMember(
-                    tenantId, "victim@pfm.local", "Victim", FamilyRole.MEMBER, Money.brl("100.00")))
-                    .isInstanceOf(AccessDeniedException.class);
-            return null;
-        });
-
-        AuthenticatedActorContext ownerActor =
-                AuthenticatedActorContext.tenantUser(tenantId, UUID.randomUUID(), FamilyRole.OWNER, true);
-        TenantContextHolder.callWithActor(ownerActor, () -> {
-            assertThatThrownBy(() -> userProfileService.inviteFamilyMember(
-                    tenantId, "escalate@pfm.local", "Escalate", FamilyRole.OWNER, Money.brl("100.00")))
-                    .isInstanceOf(AccessDeniedException.class);
-            return null;
-        });
-    }
-
-    @Test
-    @DisplayName("Concurrent invitations serialize via FOR UPDATE, enforce exact quota, and store SHA-256 token hash")
-    void concurrentInvitationsEnforceExactQuotaAndHashToken() throws Exception {
-        UUID tenantId = UUID.randomUUID();
-        UUID ownerUserId = UUID.randomUUID();
-        seedTenantWithPlan(tenantId, SubscriptionPlan.FREE, 1);
-
-        int threads = 8;
-        CountDownLatch startGate = new CountDownLatch(1);
-        AtomicInteger succeeded = new AtomicInteger();
-        AtomicInteger rejected = new AtomicInteger();
-        List<FamilyMemberProfile> created = new ArrayList<>();
-
-        try (ExecutorService vt = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<?>> futures = new ArrayList<>(threads);
-            for (int i = 0; i < threads; i++) {
-                final int idx = i;
-                futures.add(vt.submit(() -> {
-                    startGate.await();
-                    AuthenticatedActorContext ownerActor =
-                            AuthenticatedActorContext.tenantUser(tenantId, ownerUserId, FamilyRole.OWNER, true);
-                    try {
-                        FamilyMemberProfile invited = TenantContextHolder.callWithActor(ownerActor, () ->
-                                userProfileService.inviteFamilyMember(
-                                        tenantId,
-                                        "member" + idx + "@pfm.local",
-                                        "Member " + idx,
-                                        FamilyRole.MEMBER,
-                                        Money.brl("500.00")
-                                ));
-                        synchronized (created) {
-                            created.add(invited);
-                        }
-                        succeeded.incrementAndGet();
-                    } catch (IllegalStateException quotaEx) {
-                        rejected.incrementAndGet();
-                    }
-                    return null;
-                }));
-            }
-            startGate.countDown();
-            for (Future<?> f : futures) {
-                f.get();
-            }
-        }
-
-        assertThat(succeeded.get()).as("Exactly 1 invite must succeed for max_members=1").isEqualTo(1);
-        assertThat(rejected.get()).as("Remaining 7 concurrent invites must be rejected").isEqualTo(threads - 1);
-
-        // Verify DB stores ONLY SHA-256 hash of invitation_token (never raw UUID)
-        FamilyMemberProfile winner = created.getFirst();
-        String expectedHash = HexFormat.of().formatHex(
-                MessageDigest.getInstance("SHA-256")
-                        .digest(winner.getInvitationToken().getBytes(StandardCharsets.UTF_8)));
-
-        String storedToken = TenantContextHolder.callWithTenant(tenantId, () ->
-                transactionTemplate.execute(status -> jdbcTemplate.queryForObject(
-                        "SELECT invitation_token FROM public.tenant_members WHERE id = ?",
-                        String.class,
-                        winner.getId()
-                )));
-        assertThat(storedToken).isEqualTo(expectedHash);
-        assertThat(storedToken).isNotEqualTo(winner.getInvitationToken());
-    }
-
-    @Test
-    @DisplayName("Crypto-shredding requires OWNER + MFA, destroys DEK, anonymizes PII, and logs real actorUserId")
+    @DisplayName("Crypto-shredding requires verified ownerUserId + MFA, destroys DEK, purges data, and logs real ownerUserId")
     void cryptoShreddingEnforcesOwnerAndMfaAndDestroysDek() throws Exception {
         UUID tenantId = UUID.randomUUID();
         UUID ownerUserId = UUID.randomUUID();
-        seedTenantWithPlan(tenantId, SubscriptionPlan.FAMILY_PLUS, 5);
+        seedTenantWithPlan(tenantId, SubscriptionPlan.BUSINESS_PJ, AccountHolderType.PJ);
 
         byte[] ciphertext = TenantContextHolder.callWithTenant(tenantId, () ->
                 transactionTemplate.execute(status ->
-                        kmsPort.encryptForTenant(tenantId, "CPF-SENSITIVE-DATA".getBytes(StandardCharsets.UTF_8))));
+                        kmsPort.encryptForTenant(tenantId, "CNPJ-SENSITIVE-DATA".getBytes(StandardCharsets.UTF_8))));
 
-        // 1. MEMBER with MFA -> denied
-        AuthenticatedActorContext memberWithMfa =
-                AuthenticatedActorContext.tenantUser(tenantId, UUID.randomUUID(), FamilyRole.MEMBER, true);
-        TenantContextHolder.callWithActor(memberWithMfa, () -> {
+        // 1. Mismatched ownerUserId -> denied
+        AuthenticatedActorContext wrongOwner =
+                AuthenticatedActorContext.tenantOwner(tenantId, UUID.randomUUID(), AccountHolderType.PJ, true);
+        TenantContextHolder.callWithActor(wrongOwner, () -> {
             assertThatThrownBy(() -> userProfileService.requestCryptoShredding(
-                    tenantId, memberWithMfa.actorUserId(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"))
+                    tenantId, ownerUserId, "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"))
                     .isInstanceOf(AccessDeniedException.class);
             return null;
         });
 
-        // 2. OWNER without server-verified MFA -> denied
+        // 2. Owner without server-verified MFA -> denied
         AuthenticatedActorContext ownerNoMfa =
-                AuthenticatedActorContext.tenantUser(tenantId, ownerUserId, FamilyRole.OWNER, false);
+                AuthenticatedActorContext.tenantOwner(tenantId, ownerUserId, AccountHolderType.PJ, false);
         TenantContextHolder.callWithActor(ownerNoMfa, () -> {
             assertThatThrownBy(() -> userProfileService.requestCryptoShredding(
                     tenantId, ownerUserId, "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"))
@@ -212,12 +111,12 @@ class SecurityRemediationIT {
             return null;
         });
 
-        // 3. OWNER with verified MFA -> succeeds, destroys DEK, anonymizes PII, logs real actorUserId
+        // 3. Verified Owner + MFA -> succeeds, destroys DEK, sets CRYPTO_SHREDDED, logs real ownerUserId
         AuthenticatedActorContext ownerWithMfa =
-                AuthenticatedActorContext.tenantUser(tenantId, ownerUserId, FamilyRole.OWNER, true);
+                AuthenticatedActorContext.tenantOwner(tenantId, ownerUserId, AccountHolderType.PJ, true);
         TenantContextHolder.callWithActor(ownerWithMfa, () ->
                 userProfileService.requestCryptoShredding(
-                        tenantId, UUID.randomUUID(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"));
+                        tenantId, ownerUserId, "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"));
 
         assertThatThrownBy(() -> kmsPort.decryptForTenant(tenantId, ciphertext))
                 .isInstanceOf(IllegalStateException.class);
@@ -225,7 +124,7 @@ class SecurityRemediationIT {
         String tenantStatus = TenantContextHolder.callWithTenant(tenantId, () ->
                 transactionTemplate.execute(status -> jdbcTemplate.queryForObject(
                         "SELECT status FROM public.tenants WHERE tenant_id = ?", String.class, tenantId)));
-        assertThat(tenantStatus).isEqualTo("SHREDDED");
+        assertThat(tenantStatus).isEqualTo("CRYPTO_SHREDDED");
 
         List<AuditLogEntry> logs = TenantContextHolder.callWithTenant(tenantId, () ->
                 auditLogRepository.findByTenantId(tenantId));
@@ -271,14 +170,14 @@ class SecurityRemediationIT {
     }
 
     @Test
-    @DisplayName("TenantAdminApplicationService records real operator actorUserId & SECURITY DEFINER functions lock search_path")
+    @DisplayName("TenantAdminApplicationService records real operator ownerUserId & SECURITY DEFINER functions lock search_path")
     void adminAuditIdentityAndHardenedSecurityDefinerSearchPath() throws Exception {
         UUID tenantId = UUID.randomUUID();
         UUID adminOperatorId = UUID.randomUUID();
         AuthenticatedActorContext adminActor = AuthenticatedActorContext.platformAdmin(adminOperatorId);
 
         TenantContextHolder.callWithActor(adminActor, () -> {
-            tenantAdminService.createTenant(tenantId, "Audit Check Tenant", "audit@pfm.local", SubscriptionPlan.FAMILY_PLUS);
+            tenantAdminService.createTenant(tenantId, "Audit Check Tenant", "audit@pfm.local", SubscriptionPlan.BUSINESS_PJ);
             return null;
         });
 
@@ -298,18 +197,18 @@ class SecurityRemediationIT {
         assertThat(configs).hasSize(2).allSatisfy(cfg -> assertThat(cfg).contains("search_path=pg_catalog, public"));
     }
 
-    private void seedTenantWithPlan(UUID tenantId, SubscriptionPlan plan, int maxMembers) throws Exception {
+    private void seedTenantWithPlan(UUID tenantId, SubscriptionPlan plan, AccountHolderType holderType) throws Exception {
         AuthenticatedActorContext admin = AuthenticatedActorContext.platformAdmin(UUID.randomUUID());
         TenantContextHolder.callWithActor(admin, () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
-                            "INSERT INTO public.tenants (id, tenant_id, name, plan, status) VALUES (?, ?, 'Sec Test Tenant', ?, 'ACTIVE') ON CONFLICT (tenant_id) DO NOTHING",
-                            tenantId, tenantId, plan.name()
+                            "INSERT INTO public.tenants (id, tenant_id, name, holder_type, plan, status) VALUES (?, ?, 'Sec Test Tenant', ?, ?, 'ACTIVE') ON CONFLICT (tenant_id) DO NOTHING",
+                            tenantId, tenantId, holderType.name(), plan.name()
                     );
                     jdbcTemplate.update(
                             "INSERT INTO public.subscriptions (id, tenant_id, plan, status, max_members, max_cards, monthly_pdf_quota, used_pdf_quota) "
-                                    + "VALUES (?, ?, ?, 'ACTIVE', ?, 2, 10, 0) ON CONFLICT (tenant_id) DO UPDATE SET max_members = EXCLUDED.max_members",
-                            UUID.randomUUID(), tenantId, plan.name(), maxMembers
+                                    + "VALUES (?, ?, ?, 'ACTIVE', 1, 20, 100, 0) ON CONFLICT (tenant_id) DO NOTHING",
+                            UUID.randomUUID(), tenantId, plan.name()
                     );
                     return null;
                 }));

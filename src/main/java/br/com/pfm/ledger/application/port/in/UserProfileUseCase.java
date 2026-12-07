@@ -1,8 +1,8 @@
 package br.com.pfm.ledger.application.port.in;
 
+import br.com.pfm.ledger.domain.AccountHolderProfile;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.CategoryBudgetRule;
-import br.com.pfm.ledger.domain.FamilyMemberProfile;
-import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.LgpdErasureRecord;
 import br.com.pfm.ledger.domain.Money;
 import java.time.Instant;
@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Inbound Port for User Profile, Family Management, Category Budgets & LGPD (US-13).
+ * Inbound Port for Single-Owner (PF / PJ) Account Holder Profile, Category Budgets & LGPD.
  */
 public interface UserProfileUseCase {
 
@@ -22,15 +22,9 @@ public interface UserProfileUseCase {
             String checksumSha256
     ) {}
 
-    FamilyMemberProfile getUserProfile(UUID tenantId, String userSubject);
+    AccountHolderProfile getUserProfile(UUID tenantId, String ownerSubject);
 
-    FamilyMemberProfile updateUserProfile(UUID tenantId, String userSubject, String fullName);
-
-    List<FamilyMemberProfile> listFamilyMembers(UUID tenantId);
-
-    FamilyMemberProfile inviteFamilyMember(UUID tenantId, String email, String fullName, FamilyRole role, Money allowance);
-
-    boolean removeFamilyMember(UUID tenantId, UUID memberId);
+    AccountHolderProfile updateUserProfile(UUID tenantId, String ownerSubject, String displayName, AccountHolderType holderType);
 
     List<CategoryBudgetRule> getCategoryBudgets(UUID tenantId);
 
@@ -38,7 +32,7 @@ public interface UserProfileUseCase {
 
     boolean setCardPdfPassword(UUID tenantId, UUID cardId, String password);
 
-    ExportDataResult exportUserData(UUID tenantId, UUID userId, String format);
+    ExportDataResult exportUserData(UUID tenantId, UUID ownerUserId, String format);
 
-    LgpdErasureRecord requestCryptoShredding(UUID tenantId, UUID userId, String confirmationPhrase, String mfaToken);
+    LgpdErasureRecord requestCryptoShredding(UUID tenantId, UUID ownerUserId, String confirmationPhrase, String mfaToken);
 }
