@@ -16,20 +16,26 @@ $$;
 
 -- Helper function that safely resolves `app.current_tenant_id` session variable into a UUID
 -- Returns NULL when unset or blank so RLS policies fail-closed (return 0 rows).
-CREATE OR REPLACE FUNCTION current_app_tenant_id() RETURNS UUID AS $$
+-- Hardened with immutable search_path to prevent temporary-schema function shadowing.
+CREATE OR REPLACE FUNCTION public.current_app_tenant_id() RETURNS UUID
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
 DECLARE
     raw_val TEXT;
 BEGIN
-    raw_val := NULLIF(BTRIM(current_setting('app.current_tenant_id', true)), '');
+    raw_val := NULLIF(pg_catalog.btrim(pg_catalog.current_setting('app.current_tenant_id', true)), '');
     IF raw_val IS NULL THEN
         RETURN NULL;
     END IF;
     RETURN raw_val::UUID;
 EXCEPTION
-    WHEN OTHERS THEN
+    WHEN invalid_text_representation THEN
         RETURN NULL;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+$$;
 
 -- ============================================================================
 -- 2. Reference Table: Official 2-Level Category Taxonomy (Artefato 01 V2)

@@ -26,8 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Inbound gRPC / HTTP Server Adapter for SaaS Platform Administration (US-12).
- * Operates on Java 25 Virtual Threads and enforces verified platformAdmin actor context
- * via {@link AuthenticatedActorGrpcInterceptor}.
+ * Operates on Java 25 Virtual Threads and strictly requires a cryptographically verified
+ * {@link AuthenticatedActorContext} with {@code platformAdmin == true}.
  */
 @RestController
 @RequestMapping("/pfm.v1.TenantAdminService")
@@ -41,19 +41,19 @@ public class TenantAdminGrpcServerAdapter {
         this.virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
     }
 
-    private void enforceAdminAuthentication() {
+    private AuthenticatedActorContext enforceAdminAuthentication() {
         RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
-        if (!(attrs instanceof ServletRequestAttributes servletAttrs)) {
-            if (TenantContextHolder.getActorContext().isPresent() && !TenantContextHolder.isPlatformAdmin()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
-            }
-            return;
+        if (attrs instanceof ServletRequestAttributes servletAttrs) {
+            HttpServletRequest request = servletAttrs.getRequest();
+            return AuthenticatedActorGrpcInterceptor.verifyHttpRequestActor(request, true);
         }
-        HttpServletRequest request = servletAttrs.getRequest();
-        AuthenticatedActorContext actor = AuthenticatedActorGrpcInterceptor.verifyHttpRequestActor(request, true);
-        if (actor == null || !actor.platformAdmin()) {
+        AuthenticatedActorContext actor = TenantContextHolder.currentActor()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Unauthenticated platform administration call rejected"));
+        if (!actor.platformAdmin()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
         }
+        return actor;
     }
 
     public record ListTenantsRequestCommand(int pageSize, String pageToken, String statusFilter, String planFilter) {}
@@ -61,14 +61,14 @@ public class TenantAdminGrpcServerAdapter {
 
     @PostMapping("/ListTenants")
     public ListTenantsResponseDTO listTenants(@RequestBody(required = false) ListTenantsRequestCommand command) throws Exception {
-        enforceAdminAuthentication();
+        AuthenticatedActorContext adminActor = enforceAdminAuthentication();
         int pageSize = command != null ? command.pageSize() : 20;
         String pageToken = command != null ? command.pageToken() : null;
         String statusFilter = command != null ? command.statusFilter() : null;
         String planFilter = command != null ? command.planFilter() : null;
 
         Future<List<TenantSummaryDTO>> future = virtualExecutor.submit(() ->
-                TenantContextHolder.callAsPlatformAdmin(() ->
+                TenantContextHolder.callWithActor(adminActor, () ->
                         adminUseCase.listTenants(pageSize, pageToken, statusFilter, planFilter)
                 )
         );
@@ -80,13 +80,13 @@ public class TenantAdminGrpcServerAdapter {
 
     @PostMapping("/ChangeTenantPlan")
     public TenantSummaryDTO changeTenantPlan(@RequestBody ChangeTenantPlanCommand command) throws Exception {
-        enforceAdminAuthentication();
+        AuthenticatedActorContext adminActor = enforceAdminAuthentication();
         Objects.requireNonNull(command, "command must not be null");
         Objects.requireNonNull(command.tenantId(), "tenantId must not be null");
         SubscriptionPlan plan = SubscriptionPlan.valueOf(command.newPlan());
 
         Future<TenantSummaryDTO> future = virtualExecutor.submit(() ->
-                TenantContextHolder.callAsPlatformAdmin(() ->
+                TenantContextHolder.callWithActor(adminActor, () ->
                         adminUseCase.changeTenantPlan(command.tenantId(), plan)
                 )
         );
@@ -97,13 +97,13 @@ public class TenantAdminGrpcServerAdapter {
 
     @PostMapping("/UpdateSubscriptionStatus")
     public TenantSummaryDTO updateSubscriptionStatus(@RequestBody UpdateSubscriptionStatusCommand command) throws Exception {
-        enforceAdminAuthentication();
+        AuthenticatedActorContext adminActor = enforceAdminAuthentication();
         Objects.requireNonNull(command, "command must not be null");
         Objects.requireNonNull(command.tenantId(), "tenantId must not be null");
         SubscriptionStatus status = SubscriptionStatus.valueOf(command.newStatus());
 
         Future<TenantSummaryDTO> future = virtualExecutor.submit(() ->
-                TenantContextHolder.callAsPlatformAdmin(() ->
+                TenantContextHolder.callWithActor(adminActor, () ->
                         adminUseCase.updateSubscriptionStatus(command.tenantId(), status, command.reason())
                 )
         );
@@ -114,10 +114,10 @@ public class TenantAdminGrpcServerAdapter {
 
     @PostMapping("/GetPlatformMetrics")
     public PlatformMetricsDTO getPlatformMetrics(@RequestBody(required = false) GetPlatformMetricsCommand command) throws Exception {
-        enforceAdminAuthentication();
+        AuthenticatedActorContext adminActor = enforceAdminAuthentication();
         String period = command != null ? command.period() : "ALL";
         Future<PlatformMetricsDTO> future = virtualExecutor.submit(() ->
-                TenantContextHolder.callAsPlatformAdmin(() ->
+                TenantContextHolder.callWithActor(adminActor, () ->
                         adminUseCase.getPlatformMetrics(period)
                 )
         );
@@ -128,17 +128,17 @@ public class TenantAdminGrpcServerAdapter {
 
     @PostMapping("/CreateTenant")
     public TenantSummaryDTO createTenant(@RequestBody CreateTenantCommand command) throws Exception {
-        enforceAdminAuthentication();
+        AuthenticatedActorContext adminActor = enforceAdminAuthentication();
         Objects.requireNonNull(command, "command must not be null");
         UUID tenantId = command.tenantId() != null ? command.tenantId() : UUID.randomUUID();
-        String tenantName = command.tenantName() != null ? command.tenantName() : "Familia Dantas";
-        String ownerEmail = command.ownerEmail() != null ? command.ownerEmail() : "dantas@pfmpulse.com.br";
+        String tenantName = command.tenantName() != null ? command.tenantName() : "Familia PFM";
+        String ownerEmail = command.ownerEmail() != null ? command.ownerEmail() : "owner@pfmpulse.com.br";
         SubscriptionPlan plan = command.plan() != null && !command.plan().isBlank()
                 ? SubscriptionPlan.valueOf(command.plan().trim().toUpperCase())
                 : SubscriptionPlan.FAMILY_PLUS;
 
         Future<TenantSummaryDTO> future = virtualExecutor.submit(() ->
-                TenantContextHolder.callAsPlatformAdmin(() ->
+                TenantContextHolder.callWithActor(adminActor, () ->
                         TenantContextHolder.callWithTenant(tenantId, () ->
                                 adminUseCase.createTenant(tenantId, tenantName, ownerEmail, plan)
                         )

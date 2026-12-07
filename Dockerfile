@@ -1,7 +1,7 @@
 # ============================================================================
-# Stage 1: Build Stage (Java 25 LTS + Maven 3.9 + Spring AOT)
+# Stage 1: Build Stage (Java 25 LTS + Maven 3.9 + Spring AOT) — Immutable Digest
 # ============================================================================
-FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25 AS builder
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS builder
 WORKDIR /workspace
 
 COPY pom.xml ./
@@ -10,10 +10,10 @@ RUN mvn clean package -Pnative-aot -DskipTests -B && \
     java -Djarmode=tools -jar target/pfm-core-ledger-java-*.jar extract --destination /app
 
 # ============================================================================
-# Stage 2: Target Architecture JRE + AppCDS Training (Arm64 Java 25 LTS)
+# Stage 2: Target Architecture JRE + AppCDS Training (Arm64 Java 25 LTS) — Immutable Digest
 # Generates /app/app.jsa on the target architecture matching CompactObjectHeaders
 # ============================================================================
-FROM eclipse-temurin:25-jre AS cds-builder
+FROM eclipse-temurin:25-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c AS cds-builder
 WORKDIR /app
 
 COPY --from=builder /app ./
@@ -38,11 +38,11 @@ RUN java \
     ls -lh /app/app.jsa
 
 # ============================================================================
-# Stage 3: Runtime Stage (Google Distroless Base + Java 25 LTS Minimal JRE)
+# Stage 3: Runtime Stage (Google Distroless Base + Java 25 LTS Minimal JRE) — Immutable Digest
 # Zero shell, non-root user (UID 65532), Spring AOT + AppCDS (/app/app.jsa)
 # Tuned for AWS ECS Fargate linux/arm64 (0.5 vCPU / 1 GB RAM)
 # ============================================================================
-FROM gcr.io/distroless/base-debian12:nonroot
+FROM gcr.io/distroless/base-debian12:nonroot@sha256:7f0c72cd138b442ae0deeb69c08b1acf5525439ba251a49ad93c320a061567e5
 WORKDIR /app
 
 COPY --from=cds-builder /opt/java/openjdk /opt/java/openjdk

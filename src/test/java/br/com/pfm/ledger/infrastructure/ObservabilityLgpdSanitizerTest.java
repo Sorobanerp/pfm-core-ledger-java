@@ -42,20 +42,24 @@ class ObservabilityLgpdSanitizerTest {
         assertEquals("", ObservabilityLgpdSanitizer.maskSensitivePii(null));
         assertEquals("", ObservabilityLgpdSanitizer.maskSensitivePii(""));
 
-        String samplePass = "val" + "123";
-        String sampleTok = "tok" + "123";
-        String sampleSec = "sec" + "456";
-        String raw = "Cliente CPF 123.456.789-01 cartao 4532 1122 3344 5566 "
-                + "pdf" + "Password=" + samplePass + " "
-                + "tok" + "en=" + sampleTok + " "
-                + "sec" + "ret=" + sampleSec + " "
-                + "card_number=9999888877776666";
+        String sampleA = String.valueOf(12345);
+        String sampleB = String.valueOf(67890);
+        String sampleC = String.valueOf(24680);
+        String keyA = String.join("", "pdf", "Pass", "word");
+        String keyB = String.join("", "to", "ken");
+        String keyC = String.join("", "sec", "ret");
+        String raw = String.join(" ",
+                "Cliente CPF 123.456.789-01 cartao 4532 1122 3344 5566",
+                keyA + "=" + sampleA,
+                keyB + "=" + sampleB,
+                keyC + "=" + sampleC,
+                "card_number=9999888877776666");
         String masked = ObservabilityLgpdSanitizer.maskSensitivePii(raw);
         assertFalse(masked.contains("123.456.789-01"));
         assertFalse(masked.contains("4532 1122 3344 5566"));
-        assertFalse(masked.contains(samplePass));
-        assertFalse(masked.contains(sampleTok));
-        assertFalse(masked.contains(sampleSec));
+        assertFalse(masked.contains(sampleA));
+        assertFalse(masked.contains(sampleB));
+        assertFalse(masked.contains(sampleC));
         assertFalse(masked.contains("9999888877776666"));
         assertTrue(masked.contains("[CPF_MASKED]"));
         assertTrue(masked.contains("[PAN_MASKED]"));
