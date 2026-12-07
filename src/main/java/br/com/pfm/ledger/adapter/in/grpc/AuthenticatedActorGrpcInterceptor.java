@@ -120,9 +120,38 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
             }
 
             JsonNode claims = MAPPER.readTree(Base64.getUrlDecoder().decode(parts[1]));
+            long nowEpoch = Instant.now().getEpochSecond();
             long exp = claims.path("exp").asLong(0L);
-            if (exp <= 0L || Instant.now().getEpochSecond() > exp + 30L) {
+            if (exp <= 0L || nowEpoch > exp + 30L) {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT token is expired or missing exp claim");
+            }
+            long nbf = claims.path("nbf").asLong(0L);
+            if (nbf > 0L && nowEpoch + 30L < nbf) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT token is not yet valid (nbf)");
+            }
+            String expectedIss = System.getenv("JWT_ISSUER");
+            if (expectedIss != null && !expectedIss.isBlank()
+                    && !expectedIss.trim().equals(claims.path("iss").asString(""))) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT issuer mismatch");
+            }
+            String expectedAud = System.getenv("JWT_AUDIENCE");
+            if (expectedAud != null && !expectedAud.isBlank()) {
+                String targetAud = expectedAud.trim();
+                JsonNode audNode = claims.path("aud");
+                boolean audMatched = false;
+                if (audNode.isString()) {
+                    audMatched = targetAud.equals(audNode.asString(""));
+                } else if (audNode.isArray()) {
+                    for (JsonNode item : audNode) {
+                        if (targetAud.equals(item.asString(""))) {
+                            audMatched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!audMatched) {
+                    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT audience mismatch");
+                }
             }
 
             boolean isPlatformAdmin = claims.path("platform_admin").asBoolean(false)
