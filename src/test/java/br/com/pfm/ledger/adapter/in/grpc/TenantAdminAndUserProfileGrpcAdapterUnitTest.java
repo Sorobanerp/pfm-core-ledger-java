@@ -93,10 +93,10 @@ class TenantAdminAndUserProfileGrpcAdapterUnitTest {
         when(useCase.exportUserData(any(), any(), anyString())).thenReturn(export);
         when(useCase.requestCryptoShredding(any(), any(), anyString(), anyString())).thenReturn(erasure);
 
-        assertEquals(memberId, adapter.getUserProfile(new GetUserProfileCommand(tenantId, "sub-1")).getId());
-        assertEquals(memberId, adapter.updateUserProfile(new UpdateUserProfileCommand(tenantId, "sub-1", "Ana Silva")).getId());
+        assertEquals(memberId, adapter.getUserProfile(new GetUserProfileCommand(tenantId, "sub-1")).id());
+        assertEquals(memberId, adapter.updateUserProfile(new UpdateUserProfileCommand(tenantId, "sub-1", "Ana Silva")).id());
         assertEquals(1, adapter.listFamilyMembers(new ListFamilyMembersCommand(tenantId)).members().size());
-        assertEquals(memberId, adapter.inviteFamilyMember(new InviteFamilyMemberCommand(tenantId, "m@b.com", "M", "MEMBER", "500.0000")).getId());
+        assertEquals(memberId, adapter.inviteFamilyMember(new InviteFamilyMemberCommand(tenantId, "m@b.com", "M", "MEMBER", "500.0000")).member().id());
         assertTrue(adapter.removeFamilyMember(new RemoveFamilyMemberCommand(tenantId, memberId)).removed());
         assertEquals(1, adapter.getCategoryBudgets(new GetCategoryBudgetsCommand(tenantId)).budgets().size());
         assertEquals("ALIMENTACAO", adapter.setCategoryBudget(new SetCategoryBudgetCommand(tenantId, "ALIMENTACAO", "Alimentação", "1500.0000", 80)).getCategoryId());

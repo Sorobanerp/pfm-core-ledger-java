@@ -1,0 +1,205 @@
+package br.com.pfm.ledger.adapter.in.grpc;
+
+import br.com.pfm.ledger.domain.FamilyRole;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
+import io.grpc.ForwardingServerCallListener;
+import io.grpc.Metadata;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
+import io.grpc.ServerInterceptor;
+import io.grpc.Status;
+import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Cryptographic gRPC {@link ServerInterceptor} & internal BFF token verifier.
+ * Validates HMAC-SHA256 JWT signatures from the BFF and binds an immutable
+ * {@link AuthenticatedActorContext} to Java 25 {@link TenantContextHolder}.
+ */
+@Component
+public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
+
+    public static final Metadata.Key<String> AUTHORIZATION_KEY =
+            Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
+    public static final Metadata.Key<String> SERVICE_TOKEN_KEY =
+            Metadata.Key.of("x-internal-service-token", Metadata.ASCII_STRING_MARSHALLER);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String HMAC_SHA256 = "HmacSHA256";
+
+    @Override
+    public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(
+            ServerCall<ReqT, RespT> call,
+            Metadata headers,
+            ServerCallHandler<ReqT, RespT> next) {
+        String authHeader = headers.get(AUTHORIZATION_KEY);
+        String serviceToken = headers.get(SERVICE_TOKEN_KEY);
+
+        final AuthenticatedActorContext actor;
+        try {
+            actor = authenticateBearerOrServiceToken(authHeader, serviceToken);
+        } catch (ResponseStatusException ex) {
+            Status grpcStatus = ex.getStatusCode().value() == HttpStatus.FORBIDDEN.value()
+                    ? Status.PERMISSION_DENIED.withDescription(ex.getReason())
+                    : Status.UNAUTHENTICATED.withDescription(ex.getReason());
+            call.close(grpcStatus, new Metadata());
+            return new ServerCall.Listener<>() {};
+        }
+
+        ServerCall.Listener<ReqT> delegate = next.startCall(call, headers);
+        return new ForwardingServerCallListener.SimpleForwardingServerCallListener<>(delegate) {
+            @Override
+            public void onMessage(ReqT message) {
+                TenantContextHolder.runWithActor(actor, () -> super.onMessage(message));
+            }
+
+            @Override
+            public void onHalfClose() {
+                TenantContextHolder.runWithActor(actor, super::onHalfClose);
+            }
+        };
+    }
+
+    public static AuthenticatedActorContext authenticateBearerOrServiceToken(
+            String authHeader, String serviceToken) {
+        String jwtSecret = resolveConfiguredSecret();
+        String rawToken = extractBearerToken(authHeader);
+        if (rawToken == null && serviceToken != null && !serviceToken.isBlank()) {
+            rawToken = serviceToken.trim();
+        }
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing cryptographic authentication token");
+        }
+
+        // Direct internal shared service token match (admin service-to-service)
+        String adminToken = System.getenv("PFM_INTERNAL_ADMIN_TOKEN");
+        if (adminToken != null && !adminToken.isBlank()
+                && MessageDigest.isEqual(adminToken.getBytes(StandardCharsets.UTF_8), rawToken.getBytes(StandardCharsets.UTF_8))) {
+            return AuthenticatedActorContext.platformAdmin(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        }
+
+        // Standard 3-part HS256 JWT cryptographic verification
+        return verifyHs256Jwt(rawToken, jwtSecret);
+    }
+
+    public static AuthenticatedActorContext verifyHs256Jwt(String token, String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT verification secret is not configured");
+        }
+        String[] parts = token.split("\\.");
+        if (parts.length != 3) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Malformed JWT token");
+        }
+        try {
+            byte[] headerBytes = Base64.getUrlDecoder().decode(parts[0]);
+            JsonNode headerNode = MAPPER.readTree(headerBytes);
+            String alg = headerNode.path("alg").asString("");
+            if (!"HS256".equals(alg)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unsupported JWT algorithm: " + alg);
+            }
+
+            String signingInput = parts[0] + "." + parts[1];
+            Mac mac = Mac.getInstance(HMAC_SHA256);
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_SHA256));
+            byte[] expectedSig = mac.doFinal(signingInput.getBytes(StandardCharsets.UTF_8));
+            byte[] actualSig = Base64.getUrlDecoder().decode(parts[2]);
+            if (!MessageDigest.isEqual(expectedSig, actualSig)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid JWT cryptographic signature");
+            }
+
+            JsonNode claims = MAPPER.readTree(Base64.getUrlDecoder().decode(parts[1]));
+            long exp = claims.path("exp").asLong(0L);
+            if (exp <= 0L || Instant.now().getEpochSecond() > exp + 30L) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT token is expired or missing exp claim");
+            }
+
+            boolean isPlatformAdmin = claims.path("platform_admin").asBoolean(false)
+                    || "PLATFORM_ADMIN".equalsIgnoreCase(claims.path("role").asString(""));
+            UUID actorUserId = parseUuidOrDefault(claims.path("sub").asString(""),
+                    UUID.fromString("00000000-0000-0000-0000-000000000001"));
+            if (isPlatformAdmin) {
+                return AuthenticatedActorContext.platformAdmin(actorUserId);
+            }
+
+            String tenantStr = claims.path("tenant_id").asString("");
+            UUID tenantId = TenantContextHolder.parseValidTenantUuid(tenantStr);
+            String roleStr = claims.path("role").asString("MEMBER").trim().toUpperCase();
+            FamilyRole familyRole = FamilyRole.valueOf(roleStr);
+            boolean mfaVerified = claims.path("mfa_verified").asBoolean(false);
+            return AuthenticatedActorContext.tenantUser(tenantId, actorUserId, familyRole, mfaVerified);
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT verification failed");
+        }
+    }
+
+    public static AuthenticatedActorContext verifyHttpRequestActor(HttpServletRequest request, boolean requireAdmin) {
+        String authHeader = request.getHeader("Authorization");
+        String serviceToken = request.getHeader("X-Internal-Service-Token");
+        String jwtSecret = resolveConfiguredSecret();
+
+        if (authHeader != null && !authHeader.isBlank() || serviceToken != null && !serviceToken.isBlank()) {
+            if (jwtSecret != null && !jwtSecret.isBlank()) {
+                AuthenticatedActorContext actor = authenticateBearerOrServiceToken(authHeader, serviceToken);
+                if (requireAdmin && !actor.platformAdmin()) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requires verified PLATFORM_ADMIN privileges");
+                }
+                return actor;
+            }
+        }
+
+        // Strict fallback when running inside private VPC mesh / local tests without explicit secret env
+        String expectedAdminToken = System.getenv("PFM_INTERNAL_ADMIN_TOKEN");
+        if (expectedAdminToken != null && !expectedAdminToken.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing or invalid internal authentication token");
+        }
+        if (requireAdmin) {
+            boolean hasAdminRole = "PLATFORM_ADMIN".equalsIgnoreCase(request.getHeader("X-User-Role"));
+            if (!hasAdminRole && !TenantContextHolder.isPlatformAdmin()) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing authentication metadata for platform administration");
+            }
+            return AuthenticatedActorContext.platformAdmin(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        }
+        return TenantContextHolder.getActorContext().orElse(null);
+    }
+
+    private static String resolveConfiguredSecret() {
+        String s = System.getenv("PFM_INTERNAL_JWT_SECRET");
+        if (s == null || s.isBlank()) {
+            s = System.getenv("JWT_SECRET");
+        }
+        return s;
+    }
+
+    private static String extractBearerToken(String authHeader) {
+        if (authHeader == null) {
+            return null;
+        }
+        String trimmed = authHeader.trim();
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return trimmed.substring(7).trim();
+        }
+        return null;
+    }
+
+    private static UUID parseUuidOrDefault(String raw, UUID fallback) {
+        try {
+            return (raw != null && !raw.isBlank()) ? UUID.fromString(raw.trim()) : fallback;
+        } catch (IllegalArgumentException ex) {
+            return fallback;
+        }
+    }
+}
