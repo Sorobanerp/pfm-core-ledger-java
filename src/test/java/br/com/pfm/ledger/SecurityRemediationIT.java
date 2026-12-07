@@ -3,6 +3,9 @@ package br.com.pfm.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import br.com.pfm.ledger.adapter.in.grpc.CoreLedgerGrpcServerAdapter;
+import br.com.pfm.ledger.adapter.out.PostgresRlsLedgerRepositoryAdapter;
+import br.com.pfm.ledger.adapter.out.postgres.OutboxRelayScheduler;
 import br.com.pfm.ledger.application.port.out.AuditLogRepositoryPort;
 import br.com.pfm.ledger.application.port.out.EnvelopeEncryptionKmsPort;
 import br.com.pfm.ledger.application.service.AccessDeniedException;
@@ -80,6 +83,15 @@ class SecurityRemediationIT {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
+    private CoreLedgerGrpcServerAdapter coreLedgerGrpcServerAdapter;
+
+    @Autowired
+    private PostgresRlsLedgerRepositoryAdapter ledgerRepositoryAdapter;
+
+    @Autowired
+    private OutboxRelayScheduler outboxRelayScheduler;
+
     @Test
     @DisplayName("Crypto-shredding requires verified ownerUserId + MFA, destroys DEK, purges data, and logs real ownerUserId")
     void cryptoShreddingEnforcesOwnerAndMfaAndDestroysDek() throws Exception {
@@ -87,7 +99,7 @@ class SecurityRemediationIT {
         UUID ownerUserId = UUID.randomUUID();
         seedTenantWithPlan(tenantId, SubscriptionPlan.BUSINESS_PJ, AccountHolderType.PJ);
 
-        byte[] ciphertext = TenantContextHolder.callWithTenant(tenantId, () ->
+        byte[] ciphertext = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status ->
                         kmsPort.encryptForTenant(tenantId, "CNPJ-SENSITIVE-DATA".getBytes(StandardCharsets.UTF_8))));
 
@@ -121,12 +133,34 @@ class SecurityRemediationIT {
         assertThatThrownBy(() -> kmsPort.decryptForTenant(tenantId, ciphertext))
                 .isInstanceOf(IllegalStateException.class);
 
-        String tenantStatus = TenantContextHolder.callWithTenant(tenantId, () ->
+        String tenantStatus = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> jdbcTemplate.queryForObject(
                         "SELECT status FROM public.tenants WHERE tenant_id = ?", String.class, tenantId)));
         assertThat(tenantStatus).isEqualTo("CRYPTO_SHREDDED");
 
-        List<AuditLogEntry> logs = TenantContextHolder.callWithTenant(tenantId, () ->
+        // Shredded tenant cannot read ledger entries or publish outbox events
+        TenantContextHolder.callWithActor(ownerWithMfa, () -> {
+            assertThatThrownBy(() -> transactionTemplate.execute(status -> ledgerRepositoryAdapter.findAll()))
+                    .isInstanceOf(RuntimeException.class)
+                    .hasMessageContaining("CRYPTO_SHREDDED");
+            return null;
+        });
+        assertThat(outboxRelayScheduler.relayPendingEventsForTenant(tenantId, 10)).isZero();
+
+        // CoreLedgerGrpcServerAdapter rejects unauthenticated (401) and cross-tenant mismatch (403)
+        assertThatThrownBy(() -> coreLedgerGrpcServerAdapter.getTenantFinancialSummary(tenantId, "2026-05", "BRL"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("401");
+        AuthenticatedActorContext otherTenantActor = AuthenticatedActorContext.tenantOwner(
+                UUID.randomUUID(), UUID.randomUUID(), AccountHolderType.PF, true);
+        TenantContextHolder.callWithActor(otherTenantActor, () -> {
+            assertThatThrownBy(() -> coreLedgerGrpcServerAdapter.getTenantFinancialSummary(tenantId, "2026-05", "BRL"))
+                    .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                    .hasMessageContaining("403");
+            return null;
+        });
+
+        List<AuditLogEntry> logs = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 auditLogRepository.findByTenantId(tenantId));
         assertThat(logs).anySatisfy(entry -> {
             assertThat(entry.action()).isEqualTo("LGPD_CRYPTO_SHREDDING_EXECUTED");
@@ -181,7 +215,7 @@ class SecurityRemediationIT {
             return null;
         });
 
-        List<AuditLogEntry> logs = TenantContextHolder.callWithTenant(tenantId, () ->
+        List<AuditLogEntry> logs = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 auditLogRepository.findByTenantId(tenantId));
         assertThat(logs).anySatisfy(entry -> {
             assertThat(entry.action()).isEqualTo("TENANT_CREATED");

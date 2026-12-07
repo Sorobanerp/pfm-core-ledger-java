@@ -51,10 +51,12 @@ class SecurityAccessControlUnitTest {
         assertEquals(tenantA, TenantContextHolder.parseValidTenantUuid(tenantA.toString()));
 
         AuthenticatedActorContext actorA = AuthenticatedActorContext.tenantOwner(tenantA, ownerA, AccountHolderType.PF, false);
+        AuthenticatedActorContext actorB = AuthenticatedActorContext.tenantOwner(tenantB, UUID.randomUUID(), AccountHolderType.PF, false);
+        AuthenticatedActorContext admin = AuthenticatedActorContext.platformAdmin(UUID.randomUUID());
         TenantContextHolder.runWithActor(actorA, () -> {
-            assertThrows(IllegalStateException.class, () -> TenantContextHolder.runWithTenant(tenantB, () -> {}));
-            assertThrows(IllegalStateException.class, () -> TenantContextHolder.callWithTenant(tenantB, () -> "denied"));
-            assertThrows(IllegalStateException.class, () -> TenantContextHolder.runAsPlatformAdmin(() -> {}));
+            assertThrows(IllegalStateException.class, () -> TenantContextHolder.runWithActor(actorB, () -> {}));
+            assertThrows(IllegalStateException.class, () -> TenantContextHolder.callWithActor(actorB, () -> "denied"));
+            assertThrows(IllegalStateException.class, () -> TenantContextHolder.runWithActor(admin, () -> {}));
         });
     }
 
@@ -91,7 +93,7 @@ class SecurityAccessControlUnitTest {
         });
 
         // Platform admin cannot access private tenant profile
-        TenantContextHolder.runAsPlatformAdmin(() ->
+        TenantContextHolder.runWithActor(AuthenticatedActorContext.platformAdmin(UUID.randomUUID()), () ->
                 assertThrows(AccessDeniedException.class, () -> service.getUserProfile(tenantA, "sub-1")));
     }
 

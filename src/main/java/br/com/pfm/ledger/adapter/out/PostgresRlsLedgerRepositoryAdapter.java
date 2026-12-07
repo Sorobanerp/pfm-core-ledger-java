@@ -8,6 +8,7 @@ import br.com.pfm.ledger.domain.LedgerEntry;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.ReceiptReconciliationEngine;
 import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.Date;
@@ -52,6 +53,29 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
     }
 
     @Override
+    public boolean isTenantCryptoShredded(UUID tenantId) {
+        if (tenantId == null) {
+            return false;
+        }
+        enforceRlsTenantSession();
+        List<String> statuses = jdbcTemplate.queryForList(
+                "SELECT status FROM public.tenants WHERE tenant_id = ?",
+                String.class,
+                tenantId
+        );
+        return !statuses.isEmpty() && ("CRYPTO_SHREDDED".equalsIgnoreCase(statuses.getFirst())
+                || "SHREDDED".equalsIgnoreCase(statuses.getFirst()));
+    }
+
+    private void assertCurrentTenantNotShredded() {
+        TenantContextHolder.getTenantId().ifPresent(tenantId -> {
+            if (isTenantCryptoShredded(tenantId)) {
+                throw new IllegalStateException("Tenant " + tenantId + " is CRYPTO_SHREDDED; ledger access denied");
+            }
+        });
+    }
+
+    @Override
     public LedgerEntry save(LedgerEntry entry) {
         enforceRlsTenantSession();
         final String sql = """
@@ -89,6 +113,7 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
     @Override
     public Optional<LedgerEntry> findById(UUID id) {
         enforceRlsTenantSession();
+        assertCurrentTenantNotShredded();
         final String sql = "SELECT * FROM ledger_entries WHERE id = ?";
         List<LedgerEntry> results = jdbcTemplate.query(sql, LEDGER_ENTRY_ROW_MAPPER, id);
         return results.stream().findFirst();
@@ -392,6 +417,7 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
     @Override
     public List<LedgerEntry> findAll() {
         enforceRlsTenantSession();
+        assertCurrentTenantNotShredded();
         // PostgreSQL Row-Level Security (RLS) enforces strict tenant isolation at the database engine level.
         final String sql = "SELECT * FROM ledger_entries ORDER BY competence_date DESC, created_at DESC";
         return jdbcTemplate.query(sql, LEDGER_ENTRY_ROW_MAPPER);
@@ -400,6 +426,7 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
     @Override
     public List<LedgerEntry> findByCompetenceDateBetween(LocalDate startInclusive, LocalDate endInclusive) {
         enforceRlsTenantSession();
+        assertCurrentTenantNotShredded();
         final String sql = """
                 SELECT * FROM ledger_entries
                 WHERE competence_date BETWEEN ? AND ?

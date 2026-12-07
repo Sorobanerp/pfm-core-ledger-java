@@ -3,6 +3,8 @@ package br.com.pfm.ledger.adapter.in.kafka;
 import br.com.pfm.ledger.application.port.in.CommitCategorizedTransactionUseCase;
 import br.com.pfm.ledger.application.port.in.CommitCategorizedTransactionUseCase.CategorizedTransactionCommand;
 import br.com.pfm.ledger.application.port.in.CommitCategorizedTransactionUseCase.CommitTransactionResult;
+import br.com.pfm.ledger.domain.AccountHolderType;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -38,8 +40,10 @@ public class CategorizedTransactionKafkaConsumer {
             if (!Thread.currentThread().isVirtual()) {
                 throw new IllegalStateException("Expected execution on a Java 25 Virtual Thread");
             }
-            return TenantContextHolder.callWithTenant(
-                    command.tenantId(),
+            AuthenticatedActorContext kafkaActor = AuthenticatedActorContext.tenantOwner(
+                    command.tenantId(), command.tenantId(), AccountHolderType.PF, false);
+            return TenantContextHolder.callWithActor(
+                    kafkaActor,
                     () -> commitUseCase.commitCategorizedTransaction(command)
             );
         });

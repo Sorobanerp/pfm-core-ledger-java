@@ -82,7 +82,7 @@ class CoreLedgerOutboxIT {
     @BeforeEach
     void setUp() throws Exception {
         outboxRelayScheduler.clearPublishedEventsLog();
-        TenantContextHolder.callWithTenant(TENANT_DANTAS, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_DANTAS, TENANT_DANTAS, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
                             """
@@ -210,7 +210,9 @@ class CoreLedgerOutboxIT {
                         "40.0000"
                 ))
         );
-        grpcAdapter.processReceipt(baselineReceiptCmd);
+        var dantasActor = br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(
+                TENANT_DANTAS, TENANT_DANTAS, br.com.pfm.ledger.domain.AccountHolderType.PF, true);
+        TenantContextHolder.callWithActor(dantasActor, () -> grpcAdapter.processReceipt(baselineReceiptCmd));
 
         // Process current NFC-e receipt (2026-03-14, R$ 125,80 -> matches statement entry from 2026-03-16)
         ProcessReceiptCommand currentReceiptCmd = new ProcessReceiptCommand(
@@ -234,7 +236,8 @@ class CoreLedgerOutboxIT {
                         "47.0000"
                 ))
         );
-        ProcessReceiptOutput receiptOutput = grpcAdapter.processReceipt(currentReceiptCmd);
+        ProcessReceiptOutput receiptOutput = TenantContextHolder.callWithActor(
+                dantasActor, () -> grpcAdapter.processReceipt(currentReceiptCmd));
         assertThat(receiptOutput.reconciliationStatus()).isEqualTo("MATCHED_STATEMENT_LINE");
         assertThat(receiptOutput.matchedTransactionId()).isEqualTo(groceryCommit.primaryEntry().id());
         assertThat(receiptOutput.hasInflationAlerts()).isTrue();
@@ -254,7 +257,8 @@ class CoreLedgerOutboxIT {
                 .allMatch(evt -> TENANT_DANTAS.toString().equals(evt.partitionKey()));
 
         // 5. Verify GetTenantFinancialSummary gRPC endpoint returns Multi-Card Matrix and Future Commitment timeline
-        TenantFinancialSummaryOutput summary = grpcAdapter.getTenantFinancialSummary(TENANT_DANTAS, "2026-03", "BRL");
+        TenantFinancialSummaryOutput summary = TenantContextHolder.callWithActor(
+                dantasActor, () -> grpcAdapter.getTenantFinancialSummary(TENANT_DANTAS, "2026-03", "BRL"));
         assertThat(summary.tenantId()).isEqualTo(TENANT_DANTAS.toString());
         assertThat(summary.cardMatrix()).hasSize(1);
         assertThat(summary.futureCommitmentTimeline()).hasSize(12);

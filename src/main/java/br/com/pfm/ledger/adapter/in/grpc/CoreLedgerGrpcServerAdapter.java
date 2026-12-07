@@ -5,6 +5,7 @@ import br.com.pfm.ledger.application.port.in.GetTenantFinancialSummaryUseCase.Te
 import br.com.pfm.ledger.application.port.in.ProcessReceiptUseCase;
 import br.com.pfm.ledger.application.port.in.ProcessReceiptUseCase.ProcessReceiptCommand;
 import br.com.pfm.ledger.application.port.in.ProcessReceiptUseCase.ProcessReceiptOutput;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,9 +22,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Inbound gRPC (HTTP/2) Server Adapter exposing {@code ProcessReceipt} and {@code GetTenantFinancialSummary}
- * contracts defined in {@code pfm-contracts/proto/pfm/v1/core_ledger_service.proto}.
- * Executes every RPC on Java 25 Virtual Threads with {@link ScopedValue} tenant isolation.
+ * Inbound gRPC / HTTP Server Adapter exposing {@code ProcessReceipt} and {@code GetTenantFinancialSummary}.
+ * Delegates cryptographic actor verification to {@link AuthenticatedActorGrpcInterceptor#resolveAndVerifyTenantActor}.
  */
 @Component
 @RestController
@@ -46,11 +46,9 @@ public class CoreLedgerGrpcServerAdapter {
     @PostMapping("/ProcessReceipt")
     public ProcessReceiptOutput processReceipt(@RequestBody ProcessReceiptCommand request) throws Exception {
         Objects.requireNonNull(request, "request must not be null");
+        AuthenticatedActorContext actor = AuthenticatedActorGrpcInterceptor.resolveAndVerifyTenantActor(request.tenantId());
         Future<ProcessReceiptOutput> future = grpcVirtualExecutor.submit(() ->
-                TenantContextHolder.callWithTenant(
-                        request.tenantId(),
-                        () -> processReceiptUseCase.processReceipt(request)
-                )
+                TenantContextHolder.callWithActor(actor, () -> processReceiptUseCase.processReceipt(request))
         );
         return future.get();
     }
@@ -61,10 +59,10 @@ public class CoreLedgerGrpcServerAdapter {
             @RequestParam("referenceMonth") String referenceMonth,
             @RequestParam(value = "currency", defaultValue = "BRL") String currency
     ) throws Exception {
-        Objects.requireNonNull(tenantId, "tenantId must not be null");
+        AuthenticatedActorContext actor = AuthenticatedActorGrpcInterceptor.resolveAndVerifyTenantActor(tenantId);
         Future<TenantFinancialSummaryOutput> future = grpcVirtualExecutor.submit(() ->
-                TenantContextHolder.callWithTenant(
-                        tenantId,
+                TenantContextHolder.callWithActor(
+                        actor,
                         () -> financialSummaryUseCase.getTenantFinancialSummary(tenantId, referenceMonth, currency)
                 )
         );

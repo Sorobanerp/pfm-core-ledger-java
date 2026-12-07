@@ -12,6 +12,7 @@ import br.com.pfm.ledger.domain.InstallmentSchedule;
 import br.com.pfm.ledger.domain.LedgerEntry;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.ReceiptReconciliationEngine;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -70,10 +71,15 @@ public class LedgerOperationsRestController {
         this.processReceiptUseCase = processReceiptUseCase;
     }
 
+    private static AuthenticatedActorContext resolveAndVerifyTenantActor(UUID requestedTenantId) {
+        return AuthenticatedActorGrpcInterceptor.resolveAndVerifyTenantActor(requestedTenantId);
+    }
+
     @PostMapping("/CreateCreditCard")
     public ResponseEntity<Map<String, Object>> createCreditCard(
             @RequestHeader("X-Tenant-ID") UUID tenantId, @RequestBody CreateCardRequest request) throws Exception {
-        LedgerOperationsUseCase.CardResult result = TenantContextHolder.callWithTenant(tenantId, () ->
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        LedgerOperationsUseCase.CardResult result = TenantContextHolder.callWithActor(actor, () ->
                 operations.registerCard(tenantId, new RegisterCardCommand(
                         request.issuer(), request.last4(), decimal(request.creditLimit(), "creditLimit"),
                         request.closingDay(), request.dueDay())));
@@ -84,7 +90,8 @@ public class LedgerOperationsRestController {
 
     @GetMapping("/ListCreditCards")
     public Map<String, Object> listCreditCards(@RequestHeader("X-Tenant-ID") UUID tenantId) throws Exception {
-        List<CreditCard> cards = TenantContextHolder.callWithTenant(tenantId, () -> operations.listCards(tenantId));
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        List<CreditCard> cards = TenantContextHolder.callWithActor(actor, () -> operations.listCards(tenantId));
         List<Map<String, Object>> items = new ArrayList<>();
         cards.forEach(c -> items.add(cardJson(c)));
         return Map.of("items", items, "count", items.size());
@@ -93,7 +100,8 @@ public class LedgerOperationsRestController {
     @PostMapping("/RecordTransaction")
     public ResponseEntity<Map<String, Object>> recordTransaction(
             @RequestHeader("X-Tenant-ID") UUID tenantId, @RequestBody RecordTransactionRequest request) throws Exception {
-        TransactionResult result = TenantContextHolder.callWithTenant(tenantId, () ->
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        TransactionResult result = TenantContextHolder.callWithActor(actor, () ->
                 operations.recordTransaction(tenantId, new RecordTransactionCommand(
                         request.cardId() == null || request.cardId().isBlank() ? null : uuid(request.cardId(), "cardId"),
                         request.description(), decimal(request.amount(), "amount"), request.currency(),
@@ -108,7 +116,8 @@ public class LedgerOperationsRestController {
     @PostMapping("/RefundTransaction")
     public ResponseEntity<Map<String, Object>> refundTransaction(
             @RequestHeader("X-Tenant-ID") UUID tenantId, @RequestBody RefundRequest request) throws Exception {
-        TransactionResult result = TenantContextHolder.callWithTenant(tenantId, () ->
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        TransactionResult result = TenantContextHolder.callWithActor(actor, () ->
                 operations.refundTransaction(tenantId, uuid(request.transactionId(), "transactionId"), request.idempotencyKey()));
         Map<String, Object> body = transactionJson(result);
         body.put("refundId", result.entry().id().toString());
@@ -119,7 +128,8 @@ public class LedgerOperationsRestController {
 
     @GetMapping("/ListTransactions")
     public Map<String, Object> listTransactions(@RequestHeader("X-Tenant-ID") UUID tenantId) throws Exception {
-        List<LedgerEntry> entries = TenantContextHolder.callWithTenant(tenantId, () -> operations.listTransactions(tenantId));
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        List<LedgerEntry> entries = TenantContextHolder.callWithActor(actor, () -> operations.listTransactions(tenantId));
         List<Map<String, Object>> items = new ArrayList<>();
         entries.forEach(e -> items.add(entryJson(e)));
         return Map.of("items", items, "count", items.size());
@@ -128,7 +138,8 @@ public class LedgerOperationsRestController {
     @PostMapping("/SetMonthlyNetIncome")
     public Map<String, Object> setMonthlyNetIncome(
             @RequestHeader("X-Tenant-ID") UUID tenantId, @RequestBody IncomeRequest request) throws Exception {
-        TenantContextHolder.callWithTenant(tenantId, () -> {
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
+        TenantContextHolder.callWithActor(actor, () -> {
             operations.setMonthlyNetIncome(tenantId, decimal(request.monthlyNetIncome(), "monthlyNetIncome"));
             return Boolean.TRUE;
         });
@@ -138,6 +149,7 @@ public class LedgerOperationsRestController {
     @PostMapping("/IngestReceipt")
     public Map<String, Object> ingestReceipt(
             @RequestHeader("X-Tenant-ID") UUID tenantId, @RequestBody IngestReceiptRequest request) throws Exception {
+        AuthenticatedActorContext actor = resolveAndVerifyTenantActor(tenantId);
         List<ProcessReceiptUseCase.ReceiptLineItemDto> items = new ArrayList<>();
         int seq = 1;
         for (ReceiptItemRequest it : request.items() == null ? List.<ReceiptItemRequest>of() : request.items()) {
@@ -157,7 +169,7 @@ public class LedgerOperationsRestController {
                 decimal(request.totalAmount(), "totalAmount").toPlainString(), request.currency(),
                 request.cardId() == null || request.cardId().isBlank() ? null : uuid(request.cardId(), "cardId"),
                 null, items);
-        ProcessReceiptOutput out = TenantContextHolder.callWithTenant(tenantId, () -> {
+        ProcessReceiptOutput out = TenantContextHolder.callWithActor(actor, () -> {
             operations.ensureTenant(tenantId);
             return processReceiptUseCase.processReceipt(command);
         });

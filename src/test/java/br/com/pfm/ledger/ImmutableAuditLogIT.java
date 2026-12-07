@@ -77,7 +77,7 @@ class ImmutableAuditLogIT {
     }
 
     private void seedTenant(UUID tenantId, String name) throws Exception {
-        TenantContextHolder.callWithTenant(tenantId, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
                             """
@@ -95,7 +95,7 @@ class ImmutableAuditLogIT {
     @Test
     @DisplayName("ADR-010: US-12 & US-13 actions record immutable audit_log entries isolated by RLS")
     void shouldRecordImmutableAuditLogAndEnforceRls() throws Exception {
-        TenantContextHolder.callWithTenant(TENANT_1, () -> {
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> {
             tenantAdminUseCase.changeTenantPlan(TENANT_1, SubscriptionPlan.BUSINESS_PJ);
             userProfileUseCase.setCategoryBudget(
                     TENANT_1, "ALIMENTACAO", "Alimentação", Money.of("2000.0000", "BRL"), 80
@@ -103,8 +103,9 @@ class ImmutableAuditLogIT {
             return null;
         });
 
-        List<AuditLogEntry> tenant1Logs = TenantContextHolder.callWithTenant(
-                TENANT_1, () -> auditLogRepository.findByTenantId(TENANT_1)
+        List<AuditLogEntry> tenant1Logs = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(
+                TENANT_1, 
+                TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> auditLogRepository.findByTenantId(TENANT_1)
         );
         assertThat(tenant1Logs).hasSizeGreaterThanOrEqualTo(2);
         assertThat(tenant1Logs)
@@ -112,12 +113,13 @@ class ImmutableAuditLogIT {
                 .contains("TENANT_PLAN_CHANGED", "CATEGORY_BUDGET_SET");
         assertThat(tenant1Logs).allSatisfy(entry -> assertThat(entry.traceId()).isNotBlank());
 
-        List<AuditLogEntry> tenant2Logs = TenantContextHolder.callWithTenant(
-                TENANT_2, () -> auditLogRepository.findByTenantId(TENANT_2)
+        List<AuditLogEntry> tenant2Logs = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(
+                TENANT_2, 
+                TENANT_2, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> auditLogRepository.findByTenantId(TENANT_2)
         );
         assertThat(tenant2Logs).isEmpty();
 
-        TenantContextHolder.callWithTenant(TENANT_1, () -> {
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> {
             var updated = userProfileUseCase.updateUserProfile(TENANT_1, "owner-1", "Titular Atualizado", AccountHolderType.PJ);
             assertThat(updated.displayName()).isEqualTo("Titular Atualizado");
             var budgets = userProfileUseCase.getCategoryBudgets(TENANT_1);
@@ -125,7 +127,7 @@ class ImmutableAuditLogIT {
             var exported = userProfileUseCase.exportUserData(TENANT_1, updated.ownerUserId(), "JSON");
             assertThat(exported.checksumSha256()).isNotBlank();
             var erasure = userProfileUseCase.requestCryptoShredding(
-                    TENANT_1, updated.ownerUserId(), "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"
+                    TENANT_1, TENANT_1, "EXCLUIR_DEFINITIVAMENTE_MINHA_CONTA", "654321"
             );
             assertThat(erasure.getDestroyedKeyId()).contains(TENANT_1.toString());
             return null;
@@ -145,7 +147,7 @@ class ImmutableAuditLogIT {
                 "trace-immutable-001",
                 "{\"immutable\":true}"
         );
-        TenantContextHolder.callWithTenant(TENANT_1, () -> {
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(TENANT_1, TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> {
             auditLogRepository.append(entry);
             return null;
         });
@@ -156,8 +158,9 @@ class ImmutableAuditLogIT {
             stmt.executeUpdate("DELETE FROM audit_log WHERE id = '" + entry.id() + "'");
         }
 
-        List<AuditLogEntry> entries = TenantContextHolder.callWithTenant(
-                TENANT_1, () -> auditLogRepository.findByTenantId(TENANT_1)
+        List<AuditLogEntry> entries = TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(
+                TENANT_1, 
+                TENANT_1, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () -> auditLogRepository.findByTenantId(TENANT_1)
         );
         assertThat(entries)
                 .filteredOn(e -> e.id().equals(entry.id()))
