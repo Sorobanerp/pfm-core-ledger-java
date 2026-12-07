@@ -8,6 +8,14 @@ Todas as alterações notáveis neste repositório são documentadas neste arqui
 
 ---
 
+## [2.1.0] - 2026-12-07
+
+### Security
+- **Validação JWT East-West Ampliada (`AuthenticatedActorGrpcInterceptor.java`):** Adicionada verificação criptográfica de `nbf` (com leeway de 30s), `iss` (`JWT_ISSUER`) e `aud` (`JWT_AUDIENCE`) além de assinatura HS256 e `exp`, mantendo modo fail-closed.
+- **CI/CD Supply Chain (`.github/workflows/ci.yml`):** Pinning do workflow reutilizável por commit SHA de 40 caracteres.
+
+---
+
 ## [2.0.1] - 2026-12-06
 
 ### Security

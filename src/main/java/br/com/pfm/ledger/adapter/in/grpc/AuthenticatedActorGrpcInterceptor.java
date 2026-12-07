@@ -120,10 +120,16 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
             }
 
             JsonNode claims = MAPPER.readTree(Base64.getUrlDecoder().decode(parts[1]));
+            long nowEpoch = Instant.now().getEpochSecond();
             long exp = claims.path("exp").asLong(0L);
-            if (exp <= 0L || Instant.now().getEpochSecond() > exp + 30L) {
+            if (exp <= 0L || nowEpoch > exp + 30L) {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT token is expired or missing exp claim");
             }
+            long nbf = claims.path("nbf").asLong(0L);
+            if (nbf > 0L && nowEpoch + 30L < nbf) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT token is not yet valid (nbf)");
+            }
+            validateIssuerAndAudience(claims, System.getenv("JWT_ISSUER"), System.getenv("JWT_AUDIENCE"));
 
             boolean isPlatformAdmin = claims.path("platform_admin").asBoolean(false)
                     || "PLATFORM_ADMIN".equalsIgnoreCase(claims.path("role").asString(""));
@@ -186,6 +192,29 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
                     HttpStatus.FORBIDDEN, "Authenticated actor tenant does not match requested tenantId");
         }
         return actor;
+    }
+
+    static void validateIssuerAndAudience(JsonNode claims, String expectedIss, String expectedAud) {
+        if (expectedIss != null && !expectedIss.isBlank()
+                && !expectedIss.trim().equals(claims.path("iss").asString(""))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT issuer mismatch");
+        }
+        if (expectedAud != null && !expectedAud.isBlank()) {
+            String targetAud = expectedAud.trim();
+            JsonNode audNode = claims.path("aud");
+            boolean audMatched = (audNode.isString() && targetAud.equals(audNode.asString("")));
+            if (!audMatched && audNode.isArray()) {
+                for (JsonNode item : audNode) {
+                    if (targetAud.equals(item.asString(""))) {
+                        audMatched = true;
+                        break;
+                    }
+                }
+            }
+            if (!audMatched) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "JWT audience mismatch");
+            }
+        }
     }
 
     private static String resolveConfiguredSecret() {
