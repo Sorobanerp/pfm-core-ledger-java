@@ -7,9 +7,11 @@ import br.com.pfm.ledger.domain.InstallmentSchedule;
 import br.com.pfm.ledger.domain.LedgerEntry;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.ReceiptReconciliationEngine;
-import br.com.pfm.ledger.infrastructure.TenantContextHolder;
+import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
 import java.math.BigDecimal;
+import java.sql.Array;
 import java.sql.Date;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -21,9 +23,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Outbound Adapter implementing PostgreSQL RLS-aware persistence for {@link LedgerEntry},
@@ -35,15 +40,15 @@ import org.springframework.stereotype.Repository;
 public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepositoryPort, TransactionalOutboxPort {
 
     private final JdbcTemplate jdbcTemplate;
+    private final JdbcClient jdbcClient;
 
     public PostgresRlsLedgerRepositoryAdapter(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.jdbcClient = JdbcClient.create(jdbcTemplate);
     }
 
     private void enforceRlsTenantSession() {
-        Optional<UUID> tenantIdOpt = TenantContextHolder.getTenantId();
-        String safeUuid = tenantIdOpt.map(id -> UUID.fromString(id.toString()).toString()).orElse("");
-        jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)", String.class, safeUuid);
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(jdbcTemplate);
     }
 
     @Override
@@ -117,24 +122,31 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                     installment_number, total_installments, competence_month,
                     due_date, amount, status, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
                 """;
-        Instant now = Instant.now();
-        for (InstallmentSchedule s : schedules) {
-            jdbcTemplate.update(
-                    sql,
-                    s.id(),
-                    s.tenantId(),
-                    s.creditCardId(),
-                    s.parentLedgerEntryId(),
-                    s.installmentNumber(),
-                    s.totalInstallments(),
-                    s.competenceMonth(),
-                    Date.valueOf(s.dueDate()),
-                    s.amount().amount(),
-                    s.status().name(),
-                    Timestamp.from(now)
-            );
-        }
+        Timestamp nowTs = Timestamp.from(Instant.now());
+        jdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                InstallmentSchedule s = schedules.get(i);
+                ps.setObject(1, s.id());
+                ps.setObject(2, s.tenantId());
+                ps.setObject(3, s.creditCardId());
+                ps.setObject(4, s.parentLedgerEntryId());
+                ps.setInt(5, s.installmentNumber());
+                ps.setInt(6, s.totalInstallments());
+                ps.setString(7, s.competenceMonth());
+                ps.setDate(8, Date.valueOf(s.dueDate()));
+                ps.setBigDecimal(9, s.amount().amount());
+                ps.setString(10, s.status().name());
+                ps.setTimestamp(11, nowTs);
+            }
+
+            @Override
+            public int getBatchSize() {
+                return schedules.size();
+            }
+        });
     }
 
     @Override
@@ -167,26 +179,33 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                     ean, description, quantity, unit_of_measure, unit_price,
                     total_price, issued_at, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
                 """;
-        Instant now = Instant.now();
-        for (ReceiptReconciliationEngine.ReceiptItem item : items) {
-            jdbcTemplate.update(
-                    sql,
-                    item.id(),
-                    item.tenantId(),
-                    item.ledgerEntryId(),
-                    item.accessKey(),
-                    item.itemSequence(),
-                    item.ean(),
-                    item.description(),
-                    item.quantity(),
-                    item.unitOfMeasure(),
-                    item.unitPrice().amount(),
-                    item.totalPrice().amount(),
-                    Timestamp.from(item.issuedAt()),
-                    Timestamp.from(now)
-            );
-        }
+        Timestamp nowTs = Timestamp.from(Instant.now());
+        jdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                ReceiptReconciliationEngine.ReceiptItem item = items.get(i);
+                ps.setObject(1, item.id());
+                ps.setObject(2, item.tenantId());
+                ps.setObject(3, item.ledgerEntryId());
+                ps.setString(4, item.accessKey());
+                ps.setInt(5, item.itemSequence());
+                ps.setString(6, item.ean());
+                ps.setString(7, item.description());
+                ps.setBigDecimal(8, item.quantity());
+                ps.setString(9, item.unitOfMeasure());
+                ps.setBigDecimal(10, item.unitPrice().amount());
+                ps.setBigDecimal(11, item.totalPrice().amount());
+                ps.setTimestamp(12, Timestamp.from(item.issuedAt()));
+                ps.setTimestamp(13, nowTs);
+            }
+
+            @Override
+            public int getBatchSize() {
+                return items.size();
+            }
+        });
     }
 
     @Override
@@ -195,30 +214,32 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
             return Map.of();
         }
         enforceRlsTenantSession();
-        Map<String, ReceiptReconciliationEngine.HistoricalEanPrice> result = new HashMap<>();
+        String[] eanArray = eans.stream().distinct().toArray(String[]::new);
         final String sql = """
-                SELECT ean, description, unit_price, issued_at
+                SELECT DISTINCT ON (ean) ean, description, unit_price, issued_at
                 FROM receipt_items
-                WHERE ean = ?
-                ORDER BY issued_at DESC
-                LIMIT 1
+                WHERE ean = ANY(?)
+                ORDER BY ean, issued_at DESC
                 """;
-        for (String ean : eans) {
-            List<ReceiptReconciliationEngine.HistoricalEanPrice> rows = jdbcTemplate.query(
-                    sql,
-                    (rs, rowNum) -> new ReceiptReconciliationEngine.HistoricalEanPrice(
-                            rs.getString("ean"),
+        Map<String, ReceiptReconciliationEngine.HistoricalEanPrice> result = new HashMap<>(eanArray.length);
+        jdbcTemplate.query(
+                con -> {
+                    PreparedStatement ps = con.prepareStatement(sql);
+                    Array pgArray = con.createArrayOf("text", eanArray);
+                    ps.setArray(1, pgArray);
+                    return ps;
+                },
+                rs -> {
+                    String ean = rs.getString("ean");
+                    result.put(ean, new ReceiptReconciliationEngine.HistoricalEanPrice(
+                            ean,
                             rs.getString("description"),
                             Money.brl(rs.getBigDecimal("unit_price")),
                             rs.getTimestamp("issued_at").toInstant().atZone(ZoneOffset.UTC).toLocalDate(),
                             "Histórico Tenant"
-                    ),
-                    ean
-            );
-            if (!rows.isEmpty()) {
-                result.put(ean, rows.getFirst());
-            }
-        }
+                    ));
+                }
+        );
         return result;
     }
 
@@ -390,6 +411,62 @@ public class PostgresRlsLedgerRepositoryAdapter implements LedgerEntryRepository
                 Date.valueOf(startInclusive),
                 Date.valueOf(endInclusive)
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LedgerEntry> findPageByKeyset(UUID tenantId, Instant cursorCreatedAt, UUID cursorId, int limit) {
+        enforceRlsTenantSession();
+        int safeLimit = Math.clamp(limit, 1, 200);
+        if (cursorCreatedAt == null || cursorId == null) {
+            final String firstPageSql = """
+                    SELECT * FROM ledger_entries
+                    WHERE tenant_id = :tenantId
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT :limit
+                    """;
+            return jdbcClient.sql(firstPageSql)
+                    .param("tenantId", tenantId)
+                    .param("limit", safeLimit)
+                    .query(LEDGER_ENTRY_ROW_MAPPER)
+                    .list();
+        }
+        final String nextPageSql = """
+                SELECT * FROM ledger_entries
+                WHERE tenant_id = :tenantId
+                  AND (created_at, id) < (:cursorCreatedAt, :cursorId)
+                ORDER BY created_at DESC, id DESC
+                LIMIT :limit
+                """;
+        return jdbcClient.sql(nextPageSql)
+                .param("tenantId", tenantId)
+                .param("cursorCreatedAt", Timestamp.from(cursorCreatedAt))
+                .param("cursorId", cursorId)
+                .param("limit", safeLimit)
+                .query(LEDGER_ENTRY_ROW_MAPPER)
+                .list();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ConsolidatedBalanceProjection findConsolidatedBalance(UUID tenantId) {
+        enforceRlsTenantSession();
+        final String sql = """
+                SELECT
+                    COALESCE(SUM(amount) FILTER (WHERE direction = 'CREDIT'), 0.0000) AS total_credits,
+                    COALESCE(SUM(amount) FILTER (WHERE direction = 'DEBIT'), 0.0000)  AS total_debits,
+                    COUNT(*)                                                          AS entry_count
+                FROM ledger_entries
+                WHERE tenant_id = :tenantId
+                """;
+        return jdbcClient.sql(sql)
+                .param("tenantId", tenantId)
+                .query((rs, rowNum) -> new ConsolidatedBalanceProjection(
+                        rs.getBigDecimal("total_credits").setScale(Money.SCALE, Money.ROUNDING_MODE),
+                        rs.getBigDecimal("total_debits").setScale(Money.SCALE, Money.ROUNDING_MODE),
+                        rs.getLong("entry_count")
+                ))
+                .single();
     }
 
     @Override

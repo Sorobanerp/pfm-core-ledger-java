@@ -2,6 +2,8 @@ package br.com.pfm.ledger.adapter.out.postgres;
 
 import br.com.pfm.ledger.application.port.out.AuditLogRepositoryPort;
 import br.com.pfm.ledger.domain.AuditLogEntry;
+import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.sql.Timestamp;
@@ -46,11 +48,8 @@ public class PostgresRlsAuditLogAdapter implements AuditLogRepositoryPort {
     }
 
     private void doAppend(AuditLogEntry entry) {
-        jdbcTemplate.queryForObject(
-                "SELECT set_config('app.current_tenant_id', ?, true)",
-                String.class,
-                entry.tenantId().toString()
-        );
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(
+                jdbcTemplate, entry.tenantId(), TenantContextHolder.isPlatformAdmin());
         jdbcTemplate.update(
                 """
                 INSERT INTO audit_log
@@ -82,11 +81,8 @@ public class PostgresRlsAuditLogAdapter implements AuditLogRepositoryPort {
     }
 
     private List<AuditLogEntry> doFindByTenantId(UUID tenantId) {
-        jdbcTemplate.queryForObject(
-                "SELECT set_config('app.current_tenant_id', ?, true)",
-                String.class,
-                tenantId.toString()
-        );
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(
+                jdbcTemplate, tenantId, TenantContextHolder.isPlatformAdmin());
         return jdbcTemplate.query(
                 """
                 SELECT id, tenant_id, actor_id, actor_role, action, resource_type, resource_id, trace_id, metadata::text, created_at

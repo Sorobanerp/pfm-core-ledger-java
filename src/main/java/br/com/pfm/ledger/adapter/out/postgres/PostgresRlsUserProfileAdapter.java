@@ -6,7 +6,7 @@ import br.com.pfm.ledger.domain.FamilyMemberProfile;
 import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.LgpdErasureRecord;
 import br.com.pfm.ledger.domain.Money;
-import br.com.pfm.ledger.infrastructure.TenantContextHolder;
+import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -31,11 +31,7 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     }
 
     private void enforceSessionContext() {
-        Optional<UUID> tenantIdOpt = TenantContextHolder.getTenantId();
-        String safeUuid = tenantIdOpt.map(id -> UUID.fromString(id.toString()).toString()).orElse("");
-        String isAdmin = TenantContextHolder.isPlatformAdmin() ? "true" : "false";
-        jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)", String.class, safeUuid);
-        jdbcTemplate.queryForObject("SELECT set_config('app.is_platform_admin', ?, true)", String.class, isAdmin);
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(jdbcTemplate);
     }
 
     @Override
