@@ -149,7 +149,7 @@ public class RedpandaCategorizedConsumerLoop {
         }
     }
 
-    void processRecord(ConsumerRecord<String, String> rec) {
+    public void processRecord(ConsumerRecord<String, String> rec) {
         try {
             JsonNode root = objectMapper.readTree(rec.value());
             UUID tenantId = UUID.fromString(root.path("tenant_id").asText());
