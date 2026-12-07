@@ -1,6 +1,8 @@
 package br.com.pfm.ledger.adapter.out.postgres;
 
 import br.com.pfm.ledger.application.port.out.TransactionalOutboxPort;
+import br.com.pfm.ledger.domain.AccountHolderType;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
 import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import br.com.pfm.ledger.infrastructure.TraceContext;
 import java.time.Instant;
@@ -58,9 +60,14 @@ public class OutboxRelayScheduler {
      * with {@link TenantContextHolder} bound via {@link ScopedValue}.
      */
     public int relayPendingEventsForTenant(UUID tenantId, int batchSize) throws Exception {
+        AuthenticatedActorContext actor = AuthenticatedActorContext.tenantOwner(
+                tenantId, tenantId, AccountHolderType.PF, false);
         Future<Integer> future = virtualThreadExecutor.submit(() ->
-                TenantContextHolder.callWithTenant(tenantId, () ->
+                TenantContextHolder.callWithActor(actor, () ->
                         transactionTemplate.execute(status -> {
+                            if (outboxPort.isTenantCryptoShredded(tenantId)) {
+                                return 0;
+                            }
                             List<TransactionalOutboxPort.OutboxEventRecord> pending =
                                     outboxPort.findPendingEvents(batchSize);
                             Instant now = Instant.now();

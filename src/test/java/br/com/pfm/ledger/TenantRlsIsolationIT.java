@@ -75,7 +75,7 @@ class TenantRlsIsolationIT {
     }
 
     private void seedTenantIfAbsent(UUID tenantId, UUID accountId, String tenantName) throws Exception {
-        TenantContextHolder.callWithTenant(tenantId, () ->
+        TenantContextHolder.callWithActor(br.com.pfm.ledger.infrastructure.AuthenticatedActorContext.tenantOwner(tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, true), () ->
                 transactionTemplate.execute(status -> {
                     jdbcTemplate.update(
                             """

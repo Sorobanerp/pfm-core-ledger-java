@@ -90,7 +90,9 @@ class ObservabilityLgpdSanitizerTest {
         String tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         try (TraceContext.Scope ignored = TraceContext.bind(tp)) {
             assertEquals(tp, TraceContext.currentTraceparent());
-            TenantContextHolder.runWithTenant(tenantId, () -> {
+            AuthenticatedActorContext actor = AuthenticatedActorContext.tenantOwner(
+                    tenantId, tenantId, br.com.pfm.ledger.domain.AccountHolderType.PF, false);
+            TenantContextHolder.runWithActor(actor, () -> {
                 String bearerVal = "Bearer" + "-xyz";
                 String passVal = "val" + "987";
                 String json = ObservabilityLgpdSanitizer.formatStructuredJsonLog(
