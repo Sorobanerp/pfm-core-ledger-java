@@ -36,7 +36,7 @@ spring:
     password: ${FLYWAY_PASSWORD:}
     baseline-on-migrate: true
     placeholders:
-      db_app_password: ${DB_APP_PASSWORD:pfm_local_dev_pw}
+      db_app_password: ${DB_APP_PASSWORD:}
   jpa:
     open-in-view: false
     database-platform: org.hibernate.dialect.PostgreSQLDialect
