@@ -135,7 +135,7 @@ public class TenantAdminGrpcServerAdapter {
         String ownerEmail = command.ownerEmail() != null ? command.ownerEmail() : "owner@pfmpulse.com.br";
         SubscriptionPlan plan = command.plan() != null && !command.plan().isBlank()
                 ? SubscriptionPlan.valueOf(command.plan().trim().toUpperCase())
-                : SubscriptionPlan.FAMILY_PLUS;
+                : SubscriptionPlan.INDIVIDUAL_PRO;
 
         Future<TenantSummaryDTO> future = virtualExecutor.submit(() ->
                 TenantContextHolder.callWithActor(adminActor, () ->

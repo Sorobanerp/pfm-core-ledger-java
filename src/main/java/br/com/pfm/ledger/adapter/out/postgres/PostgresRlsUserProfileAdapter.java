@@ -1,13 +1,14 @@
 package br.com.pfm.ledger.adapter.out.postgres;
 
 import br.com.pfm.ledger.application.port.out.UserProfileRepositoryPort;
+import br.com.pfm.ledger.domain.AccountHolderProfile;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.CategoryBudgetRule;
-import br.com.pfm.ledger.domain.FamilyMemberProfile;
-import br.com.pfm.ledger.domain.FamilyRole;
 import br.com.pfm.ledger.domain.LgpdErasureRecord;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -19,7 +20,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * Outbound Adapter implementing PostgreSQL RLS-aware persistence for Profiles, Budgets & LGPD (US-13).
+ * Outbound Adapter implementing PostgreSQL RLS-aware persistence for Single-Owner (PF / PJ)
+ * Profile, Category Budgets & LGPD Crypto-Shredding.
  */
 @Repository
 public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort {
@@ -35,98 +37,55 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     }
 
     @Override
-    public Optional<FamilyMemberProfile> findMemberBySubject(UUID tenantId, String userSubject) {
+    public Optional<AccountHolderProfile> findOwnerBySubject(UUID tenantId, String ownerSubject) {
         enforceSessionContext();
         final String sql = """
-                SELECT id, tenant_id, user_subject, email, full_name, role,
-                       spending_allowance, status, invitation_token, invitation_expires_at,
-                       created_at, updated_at
-                FROM tenant_members
-                WHERE tenant_id = ? AND (user_subject = ? OR email = ?)
+                SELECT m.id, m.tenant_id, m.user_subject, m.email, m.full_name, m.status,
+                       m.created_at, m.updated_at,
+                       COALESCE(t.holder_type, 'PF') AS holder_type,
+                       COALESCE(t.document_hash, '') AS document_hash
+                FROM public.tenant_members m
+                JOIN public.tenants t ON t.tenant_id = m.tenant_id
+                WHERE m.tenant_id = ? AND (m.user_subject = ? OR m.email = ?)
+                LIMIT 1
                 """;
-        List<FamilyMemberProfile> results = jdbcTemplate.query(
-                sql,
-                (rs, rowNum) -> mapMember(rs),
-                tenantId, userSubject, userSubject
-        );
-        return results.stream().findFirst();
+        return jdbcTemplate.query(sql, (rs, rowNum) -> mapOwner(rs), tenantId, ownerSubject, ownerSubject)
+                .stream()
+                .findFirst();
     }
 
     @Override
-    public Optional<FamilyMemberProfile> findMemberById(UUID tenantId, UUID memberId) {
+    public AccountHolderProfile saveOwnerProfile(AccountHolderProfile profile) {
         enforceSessionContext();
-        final String sql = """
-                SELECT id, tenant_id, user_subject, email, full_name, role,
-                       spending_allowance, status, invitation_token, invitation_expires_at,
-                       created_at, updated_at
-                FROM tenant_members
-                WHERE tenant_id = ? AND id = ?
-                """;
-        List<FamilyMemberProfile> results = jdbcTemplate.query(
-                sql,
-                (rs, rowNum) -> mapMember(rs),
-                tenantId, memberId
+        jdbcTemplate.update(
+                "UPDATE public.tenants SET holder_type = ?, document_hash = ?, name = ?, updated_at = NOW() WHERE tenant_id = ?",
+                profile.holderType().name(),
+                profile.documentHash(),
+                profile.displayName(),
+                profile.tenantId()
         );
-        return results.stream().findFirst();
-    }
-
-    @Override
-    public FamilyMemberProfile saveMember(FamilyMemberProfile member) {
-        enforceSessionContext();
         final String sql = """
-                INSERT INTO tenant_members (
-                    id, tenant_id, user_subject, email, full_name, role,
-                    spending_allowance, status, invitation_token, invitation_expires_at,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO public.tenant_members (
+                    id, tenant_id, user_subject, email, full_name, role, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'OWNER', ?, ?, ?)
                 ON CONFLICT (tenant_id, user_subject) DO UPDATE SET
                     email = EXCLUDED.email,
                     full_name = EXCLUDED.full_name,
-                    role = EXCLUDED.role,
-                    spending_allowance = EXCLUDED.spending_allowance,
                     status = EXCLUDED.status,
-                    invitation_token = EXCLUDED.invitation_token,
-                    invitation_expires_at = EXCLUDED.invitation_expires_at,
                     updated_at = EXCLUDED.updated_at
                 """;
         jdbcTemplate.update(
                 sql,
-                member.getId(),
-                member.getTenantId(),
-                member.getUserSubject(),
-                member.getEmail(),
-                member.getFullName(),
-                member.getRole().name(),
-                member.getSpendingAllowance().amount(),
-                member.getStatus(),
-                member.getInvitationToken(),
-                member.getInvitationExpiresAt() != null ? Timestamp.from(member.getInvitationExpiresAt()) : null,
-                Timestamp.from(member.getCreatedAt()),
-                Timestamp.from(member.getUpdatedAt())
+                profile.id(),
+                profile.tenantId(),
+                profile.ownerUserId().toString(),
+                profile.email(),
+                profile.displayName(),
+                profile.status(),
+                Timestamp.from(profile.createdAt()),
+                Timestamp.from(profile.updatedAt())
         );
-        return member;
-    }
-
-    @Override
-    public List<FamilyMemberProfile> listMembersByTenantId(UUID tenantId) {
-        enforceSessionContext();
-        final String sql = """
-                SELECT id, tenant_id, user_subject, email, full_name, role,
-                       spending_allowance, status, invitation_token, invitation_expires_at,
-                       created_at, updated_at
-                FROM tenant_members
-                WHERE tenant_id = ?
-                ORDER BY created_at ASC
-                """;
-        return jdbcTemplate.query(sql, (rs, rowNum) -> mapMember(rs), tenantId);
-    }
-
-    @Override
-    public boolean removeMember(UUID tenantId, UUID memberId) {
-        enforceSessionContext();
-        final String sql = "DELETE FROM tenant_members WHERE tenant_id = ? AND id = ?";
-        int rows = jdbcTemplate.update(sql, tenantId, memberId);
-        return rows > 0;
+        return profile;
     }
 
     @Override
@@ -135,7 +94,7 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
         final String sql = """
                 SELECT id, tenant_id, category_id, category_name, monthly_cap,
                        alert_threshold_percentage, created_at, updated_at
-                FROM category_budgets
+                FROM public.category_budgets
                 WHERE tenant_id = ?
                 ORDER BY category_name ASC
                 """;
@@ -146,7 +105,7 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     public CategoryBudgetRule saveCategoryBudget(CategoryBudgetRule budget) {
         enforceSessionContext();
         final String sql = """
-                INSERT INTO category_budgets (
+                INSERT INTO public.category_budgets (
                     id, tenant_id, category_id, category_name, monthly_cap,
                     alert_threshold_percentage, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -174,7 +133,7 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     public void saveCardPdfPassword(UUID tenantId, UUID cardId, byte[] encryptedPassword, String keyId) {
         enforceSessionContext();
         final String sql = """
-                INSERT INTO card_pdf_passwords (
+                INSERT INTO public.card_pdf_passwords (
                     id, tenant_id, card_id, encrypted_password, key_id, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, NOW(), NOW())
                 ON CONFLICT (tenant_id, card_id) DO UPDATE SET
@@ -189,7 +148,7 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
     public LgpdErasureRecord saveLgpdErasureRecord(LgpdErasureRecord record) {
         enforceSessionContext();
         final String sql = """
-                INSERT INTO lgpd_erasure_requests (
+                INSERT INTO public.lgpd_erasure_requests (
                     id, tenant_id, user_id, confirmation_phrase, status,
                     destroyed_key_id, shredded_at, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -214,37 +173,37 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
         enforceSessionContext();
         jdbcTemplate.update("DELETE FROM public.tenant_encryption_keys WHERE tenant_id = ?", tenantId);
         jdbcTemplate.update("DELETE FROM public.card_pdf_passwords WHERE tenant_id = ?", tenantId);
-        jdbcTemplate.update("UPDATE public.tenants SET status = 'SHREDDED', tax_id_encrypted = NULL, name = 'ANONYMIZED_TENANT' WHERE tenant_id = ?", tenantId);
-        jdbcTemplate.update("UPDATE public.tenant_members SET email = 'shredded@pfm.local', full_name = 'ANONYMIZED', invitation_token = NULL WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.receipt_items WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.installment_schedules WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.outbox_events WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.ledger_entries WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.financial_contracts WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.credit_cards WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("DELETE FROM public.financial_accounts WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("UPDATE public.subscriptions SET status = 'CRYPTO_SHREDDED', updated_at = NOW() WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("UPDATE public.tenants SET status = 'CRYPTO_SHREDDED', tax_id_encrypted = NULL, document_hash = '', name = 'ANONYMIZED_TENANT', updated_at = NOW() WHERE tenant_id = ?", tenantId);
+        jdbcTemplate.update("UPDATE public.tenant_members SET email = 'shredded@pfm.local', full_name = 'ANONYMIZED', status = 'CRYPTO_SHREDDED', updated_at = NOW() WHERE tenant_id = ?", tenantId);
     }
 
-    @Override
-    public void lockTenantForQuotaCheck(UUID tenantId) {
-        enforceSessionContext();
-        jdbcTemplate.query(
-                "SELECT tenant_id FROM public.tenants WHERE tenant_id = ? FOR UPDATE",
-                rs -> null,
-                tenantId
-        );
-    }
-
-    private FamilyMemberProfile mapMember(ResultSet rs) throws SQLException {
-        Timestamp invitedTs = rs.getTimestamp("invitation_expires_at");
+    private AccountHolderProfile mapOwner(ResultSet rs) throws SQLException {
         Timestamp createdAtTs = rs.getTimestamp("created_at");
         Timestamp updatedAtTs = rs.getTimestamp("updated_at");
-        BigDecimal allowance = rs.getBigDecimal("spending_allowance");
-
-        return new FamilyMemberProfile(
+        String subject = rs.getString("user_subject");
+        UUID ownerId;
+        try {
+            ownerId = UUID.fromString(subject);
+        } catch (Exception ex) {
+            ownerId = UUID.nameUUIDFromBytes(subject.getBytes(StandardCharsets.UTF_8));
+        }
+        return new AccountHolderProfile(
                 rs.getObject("id", UUID.class),
                 rs.getObject("tenant_id", UUID.class),
-                rs.getString("user_subject"),
+                ownerId,
+                AccountHolderType.fromStringOrDefault(rs.getString("holder_type")),
+                rs.getString("document_hash"),
                 rs.getString("email"),
                 rs.getString("full_name"),
-                FamilyRole.valueOf(rs.getString("role")),
-                Money.of(allowance != null ? allowance : BigDecimal.ZERO, "BRL"),
                 rs.getString("status"),
-                rs.getString("invitation_token"),
-                invitedTs != null ? invitedTs.toInstant() : null,
                 createdAtTs != null ? createdAtTs.toInstant() : Instant.now(),
                 updatedAtTs != null ? updatedAtTs.toInstant() : Instant.now()
         );

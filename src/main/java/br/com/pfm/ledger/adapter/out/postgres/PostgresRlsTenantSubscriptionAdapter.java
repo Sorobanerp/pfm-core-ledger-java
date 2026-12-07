@@ -3,6 +3,7 @@ package br.com.pfm.ledger.adapter.out.postgres;
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.PlatformMetricsDTO;
 import br.com.pfm.ledger.application.port.in.TenantAdminUseCase.TenantSummaryDTO;
 import br.com.pfm.ledger.application.port.out.TenantSubscriptionRepositoryPort;
+import br.com.pfm.ledger.domain.AccountHolderType;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
 import br.com.pfm.ledger.domain.TenantSubscription;
@@ -56,11 +57,11 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
                     id, tenant_id, plan, status, max_members, max_cards,
                     monthly_pdf_quota, used_pdf_quota, trial_ends_at, current_period_end,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (tenant_id) DO UPDATE SET
                     plan = EXCLUDED.plan,
                     status = EXCLUDED.status,
-                    max_members = EXCLUDED.max_members,
+                    max_members = 1,
                     max_cards = EXCLUDED.max_cards,
                     monthly_pdf_quota = EXCLUDED.monthly_pdf_quota,
                     used_pdf_quota = EXCLUDED.used_pdf_quota,
@@ -74,7 +75,6 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
                 sub.getTenantId(),
                 sub.getPlan().name(),
                 sub.getStatus().name(),
-                sub.getMaxMembers(),
                 sub.getMaxCards(),
                 sub.getMonthlyPdfQuota(),
                 sub.getUsedPdfQuota(),
@@ -90,9 +90,9 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
     public List<TenantSummaryDTO> listTenantsForAdmin(int pageSize, String pageToken, String statusFilter, String planFilter) {
         enforceSessionContext();
         StringBuilder sql = new StringBuilder("""
-                SELECT t.tenant_id, t.name, COALESCE(s.plan, t.plan, 'FREE') AS plan,
+                SELECT t.tenant_id, t.name, COALESCE(t.holder_type, 'PF') AS holder_type,
+                       COALESCE(s.plan, t.plan, 'FREE') AS plan,
                        COALESCE(s.status, 'ACTIVE') AS status,
-                       COALESCE(s.max_members, 1) AS max_members,
                        COALESCE(s.max_cards, 1) AS max_cards,
                        COALESCE(s.monthly_pdf_quota, 3) AS monthly_pdf_quota,
                        COALESCE(s.used_pdf_quota, 0) AS used_pdf_quota,
@@ -124,9 +124,9 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
     public Optional<TenantSummaryDTO> findTenantSummary(UUID tenantId) {
         enforceSessionContext();
         final String sql = """
-                SELECT t.tenant_id, t.name, COALESCE(s.plan, t.plan, 'FREE') AS plan,
+                SELECT t.tenant_id, t.name, COALESCE(t.holder_type, 'PF') AS holder_type,
+                       COALESCE(s.plan, t.plan, 'FREE') AS plan,
                        COALESCE(s.status, 'ACTIVE') AS status,
-                       COALESCE(s.max_members, 1) AS max_members,
                        COALESCE(s.max_cards, 1) AS max_cards,
                        COALESCE(s.monthly_pdf_quota, 3) AS monthly_pdf_quota,
                        COALESCE(s.used_pdf_quota, 0) AS used_pdf_quota,
@@ -179,8 +179,8 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
                 ownerUserId = UUID.nameUUIDFromBytes((safeUuid + ":owner").getBytes()).toString();
             }
             final String upsertOwnerSql = """
-                    INSERT INTO tenant_members (id, tenant_id, user_subject, email, full_name, role, status, spending_allowance, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 'OWNER', 'ACTIVE', 15000.0000, NOW(), NOW())
+                    INSERT INTO tenant_members (id, tenant_id, user_subject, email, full_name, role, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 'OWNER', 'ACTIVE', NOW(), NOW())
                     ON CONFLICT (tenant_id, user_subject) DO UPDATE SET
                         email = EXCLUDED.email,
                         full_name = EXCLUDED.full_name,
@@ -237,7 +237,6 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
                 rs.getObject("tenant_id", UUID.class),
                 SubscriptionPlan.valueOf(rs.getString("plan")),
                 SubscriptionStatus.valueOf(rs.getString("status")),
-                rs.getInt("max_members"),
                 rs.getInt("max_cards"),
                 rs.getInt("monthly_pdf_quota"),
                 rs.getInt("used_pdf_quota"),
@@ -258,9 +257,9 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
         return new TenantSummaryDTO(
                 rs.getObject("tenant_id", UUID.class),
                 rs.getString("name"),
+                AccountHolderType.fromStringOrDefault(rs.getString("holder_type")),
                 SubscriptionPlan.valueOf(planStr != null ? planStr : "FREE"),
                 SubscriptionStatus.valueOf(statusStr != null ? statusStr : "ACTIVE"),
-                rs.getInt("max_members"),
                 rs.getInt("max_cards"),
                 rs.getInt("monthly_pdf_quota"),
                 rs.getInt("used_pdf_quota"),

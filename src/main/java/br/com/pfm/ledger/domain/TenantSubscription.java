@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Pure Domain Aggregate representing a Tenant's SaaS Subscription (US-12).
+ * Pure Domain Aggregate representing a Single-Owner (PF / PJ) Tenant's SaaS Subscription.
  */
 public final class TenantSubscription {
 
@@ -13,7 +13,6 @@ public final class TenantSubscription {
     private final UUID tenantId;
     private SubscriptionPlan plan;
     private SubscriptionStatus status;
-    private int maxMembers;
     private int maxCards;
     private int monthlyPdfQuota;
     private int usedPdfQuota;
@@ -27,7 +26,6 @@ public final class TenantSubscription {
             UUID tenantId,
             SubscriptionPlan plan,
             SubscriptionStatus status,
-            int maxMembers,
             int maxCards,
             int monthlyPdfQuota,
             int usedPdfQuota,
@@ -40,7 +38,6 @@ public final class TenantSubscription {
         this.tenantId = Objects.requireNonNull(tenantId, "tenantId must not be null");
         this.plan = Objects.requireNonNull(plan, "plan must not be null");
         this.status = Objects.requireNonNull(status, "status must not be null");
-        this.maxMembers = Math.max(1, maxMembers);
         this.maxCards = Math.max(1, maxCards);
         this.monthlyPdfQuota = Math.max(0, monthlyPdfQuota);
         this.usedPdfQuota = Math.max(0, usedPdfQuota);
@@ -58,7 +55,6 @@ public final class TenantSubscription {
                 tenantId,
                 defaultPlan,
                 SubscriptionStatus.TRIAL,
-                defaultPlan.getDefaultMaxMembers(),
                 defaultPlan.getDefaultMaxCards(),
                 defaultPlan.getDefaultMonthlyPdfQuota(),
                 0,
@@ -72,7 +68,6 @@ public final class TenantSubscription {
     public void changePlan(SubscriptionPlan newPlan) {
         Objects.requireNonNull(newPlan, "newPlan must not be null");
         this.plan = newPlan;
-        this.maxMembers = newPlan.getDefaultMaxMembers();
         this.maxCards = newPlan.getDefaultMaxCards();
         this.monthlyPdfQuota = newPlan.getDefaultMonthlyPdfQuota();
         this.updatedAt = Instant.now();
@@ -95,59 +90,19 @@ public final class TenantSubscription {
         this.updatedAt = Instant.now();
     }
 
-    public boolean canAddMember(int currentMemberCount) {
-        return currentMemberCount < maxMembers;
-    }
-
     public boolean canAddCard(int currentCardCount) {
         return currentCardCount < maxCards;
     }
 
-    public UUID getId() {
-        return id;
-    }
-
-    public UUID getTenantId() {
-        return tenantId;
-    }
-
-    public SubscriptionPlan getPlan() {
-        return plan;
-    }
-
-    public SubscriptionStatus getStatus() {
-        return status;
-    }
-
-    public int getMaxMembers() {
-        return maxMembers;
-    }
-
-    public int getMaxCards() {
-        return maxCards;
-    }
-
-    public int getMonthlyPdfQuota() {
-        return monthlyPdfQuota;
-    }
-
-    public int getUsedPdfQuota() {
-        return usedPdfQuota;
-    }
-
-    public Instant getTrialEndsAt() {
-        return trialEndsAt;
-    }
-
-    public Instant getCurrentPeriodEnd() {
-        return currentPeriodEnd;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
+    public UUID getId() { return id; }
+    public UUID getTenantId() { return tenantId; }
+    public SubscriptionPlan getPlan() { return plan; }
+    public SubscriptionStatus getStatus() { return status; }
+    public int getMaxCards() { return maxCards; }
+    public int getMonthlyPdfQuota() { return monthlyPdfQuota; }
+    public int getUsedPdfQuota() { return usedPdfQuota; }
+    public Instant getTrialEndsAt() { return trialEndsAt; }
+    public Instant getCurrentPeriodEnd() { return currentPeriodEnd; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
 }
