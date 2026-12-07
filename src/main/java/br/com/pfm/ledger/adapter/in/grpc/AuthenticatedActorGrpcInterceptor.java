@@ -165,6 +165,29 @@ public class AuthenticatedActorGrpcInterceptor implements ServerInterceptor {
         return actor;
     }
 
+    /**
+     * Resolves the cryptographically verified actor from the active HTTP request or ScopedValue
+     * and enforces {@code actor.tenantId().equals(requestedTenantId)} (401 if unauthenticated, 403 on mismatch).
+     */
+    public static AuthenticatedActorContext resolveAndVerifyTenantActor(UUID requestedTenantId) {
+        java.util.Objects.requireNonNull(requestedTenantId, "tenantId must not be null");
+        AuthenticatedActorContext actor;
+        org.springframework.web.context.request.RequestAttributes attrs =
+                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servletAttrs) {
+            actor = verifyHttpRequestActor(servletAttrs.getRequest(), false);
+        } else {
+            actor = TenantContextHolder.currentActor()
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.UNAUTHORIZED, "Missing cryptographic authentication token"));
+        }
+        if (actor.tenantId() == null || !actor.tenantId().equals(requestedTenantId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Authenticated actor tenant does not match requested tenantId");
+        }
+        return actor;
+    }
+
     private static String resolveConfiguredSecret() {
         String s = System.getenv("PFM_INTERNAL_JWT_SECRET");
         if (s == null || s.isBlank()) {

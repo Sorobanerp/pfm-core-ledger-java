@@ -29,10 +29,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.context.request.RequestAttributes;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Internal (east-west, Cloud Map {@code pfm-<env>.internal:18200}) JSON/HTTP adapter used by the
@@ -75,21 +71,8 @@ public class LedgerOperationsRestController {
         this.processReceiptUseCase = processReceiptUseCase;
     }
 
-    private AuthenticatedActorContext resolveAndVerifyTenantActor(UUID requestedTenantId) {
-        AuthenticatedActorContext actor;
-        RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
-        if (attrs instanceof ServletRequestAttributes servletAttrs) {
-            actor = AuthenticatedActorGrpcInterceptor.verifyHttpRequestActor(servletAttrs.getRequest(), false);
-        } else {
-            actor = TenantContextHolder.currentActor()
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.UNAUTHORIZED, "Missing cryptographic authentication token"));
-        }
-        if (actor.tenantId() == null || !actor.tenantId().equals(requestedTenantId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "Authenticated actor tenant does not match requested tenantId");
-        }
-        return actor;
+    private static AuthenticatedActorContext resolveAndVerifyTenantActor(UUID requestedTenantId) {
+        return AuthenticatedActorGrpcInterceptor.resolveAndVerifyTenantActor(requestedTenantId);
     }
 
     @PostMapping("/CreateCreditCard")
