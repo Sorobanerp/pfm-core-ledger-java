@@ -24,7 +24,7 @@ RUN java \
     -Dspring.context.exit=onRefresh \
     -Dspring.aot.enabled=false \
     -Dspring.flyway.enabled=false \
-    -Dspring.autoconfigure.exclude=org.springframework.boot.autoconfigure.data.jdbc.JdbcRepositoriesAutoConfiguration \
+    -Dspring.autoconfigure.exclude=org.springframework.boot.data.jdbc.autoconfigure.DataJdbcRepositoriesAutoConfiguration \
     -Dspring.jpa.hibernate.ddl-auto=none \
     -Dspring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false \
     -Dspring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect \
@@ -40,6 +40,7 @@ RUN java \
 # ============================================================================
 # Stage 3: Runtime Stage (Google Distroless Base + Java 25 LTS Minimal JRE)
 # Zero shell, non-root user (UID 65532), Spring AOT + AppCDS (/app/app.jsa)
+# Tuned for AWS ECS Fargate linux/arm64 (0.5 vCPU / 1 GB RAM)
 # ============================================================================
 FROM gcr.io/distroless/base-debian12:nonroot
 WORKDIR /app
@@ -50,9 +51,10 @@ COPY --from=cds-builder /app /app
 ENV PATH="/opt/java/openjdk/bin:${PATH}" \
     OTEL_SERVICE_NAME="pfm-core-ledger-java" \
     OTEL_TRACES_SAMPLER="parentbased_traceidratio" \
-    JAVA_TOOL_OPTIONS="-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=65.0 -XX:InitialRAMPercentage=35.0 -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+UseG1GC -XX:-ShrinkHeapInSteps -XX:G1PeriodicGCInterval=15000 -XX:+G1PeriodicGCInvokesConcurrent -Djava.security.egd=file:/dev/./urandom"
+    JAVA_TOOL_OPTIONS="-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=72.0 -XX:InitialRAMPercentage=35.0 -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+UseG1GC -XX:-ShrinkHeapInSteps -XX:G1PeriodicGCInterval=15000 -XX:+G1PeriodicGCInvokesConcurrent -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
 
 EXPOSE 18200 18210
+STOPSIGNAL SIGTERM
 USER 65532:65532
 
 ENTRYPOINT ["/opt/java/openjdk/bin/java", "-XX:SharedArchiveFile=/app/app.jsa", "-Dspring.aot.enabled=true", "-jar", "/app/pfm-core-ledger-java-1.0.0-SNAPSHOT.jar"]

@@ -5,6 +5,8 @@ import br.com.pfm.ledger.domain.InstallmentSchedule;
 import br.com.pfm.ledger.domain.LedgerEntry;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.ReceiptReconciliationEngine;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -101,4 +103,31 @@ public interface LedgerEntryRepositoryPort {
     List<LedgerEntry> findAll();
 
     List<LedgerEntry> findByCompetenceDateBetween(LocalDate startInclusive, LocalDate endInclusive);
+
+    /**
+     * CQRS Read Path: Keyset / Seek pagination over {@code ledger_entries} ordered by
+     * {@code (created_at DESC, id DESC)} without {@code OFFSET} degradation.
+     */
+    default List<LedgerEntry> findPageByKeyset(UUID tenantId, Instant cursorCreatedAt, UUID cursorId, int limit) {
+        return List.of();
+    }
+
+    /**
+     * CQRS Read Path: Single-query consolidated balance projection backed by covering index.
+     */
+    default ConsolidatedBalanceProjection findConsolidatedBalance(UUID tenantId) {
+        return ConsolidatedBalanceProjection.ZERO;
+    }
+
+    /**
+     * Lightweight immutable DTO projection for consolidated tenant balance reads.
+     */
+    record ConsolidatedBalanceProjection(BigDecimal totalCredits, BigDecimal totalDebits, long entryCount) {
+        public static final ConsolidatedBalanceProjection ZERO =
+                new ConsolidatedBalanceProjection(BigDecimal.ZERO.setScale(Money.SCALE), BigDecimal.ZERO.setScale(Money.SCALE), 0L);
+
+        public BigDecimal netBalance() {
+            return totalCredits.subtract(totalDebits);
+        }
+    }
 }

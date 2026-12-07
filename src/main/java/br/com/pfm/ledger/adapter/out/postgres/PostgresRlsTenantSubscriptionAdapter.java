@@ -6,7 +6,7 @@ import br.com.pfm.ledger.application.port.out.TenantSubscriptionRepositoryPort;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
 import br.com.pfm.ledger.domain.TenantSubscription;
-import br.com.pfm.ledger.infrastructure.TenantContextHolder;
+import br.com.pfm.ledger.infrastructure.RlsTenantJdbcInterceptor;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -31,11 +31,7 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
     }
 
     private void enforceSessionContext() {
-        Optional<UUID> tenantIdOpt = TenantContextHolder.getTenantId();
-        String safeUuid = tenantIdOpt.map(id -> UUID.fromString(id.toString()).toString()).orElse("");
-        String isAdmin = TenantContextHolder.isPlatformAdmin() ? "true" : "false";
-        jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)", String.class, safeUuid);
-        jdbcTemplate.queryForObject("SELECT set_config('app.is_platform_admin', ?, true)", String.class, isAdmin);
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(jdbcTemplate);
     }
 
     @Override
@@ -160,8 +156,7 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
     @Override
     public void bootstrapTenant(UUID tenantId, String tenantName, String ownerEmail, SubscriptionPlan plan) {
         String safeUuid = UUID.fromString(tenantId.toString()).toString();
-        jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant_id', ?, true)", String.class, safeUuid);
-        jdbcTemplate.queryForObject("SELECT set_config('app.is_platform_admin', ?, true)", String.class, "true");
+        RlsTenantJdbcInterceptor.ensureTransactionRlsContext(jdbcTemplate, tenantId, true);
 
         final String upsertTenantSql = """
                 INSERT INTO tenants (id, tenant_id, name, base_currency, monthly_net_income, status, plan, created_at, updated_at)
@@ -205,24 +200,30 @@ public class PostgresRlsTenantSubscriptionAdapter implements TenantSubscriptionR
     @Override
     public PlatformMetricsDTO calculatePlatformMetrics() {
         enforceSessionContext();
-        int totalTenants = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenants", Integer.class)).orElse(0);
-        int activeTenants = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM subscriptions WHERE status = 'ACTIVE'", Integer.class)).orElse(0);
-        int trialTenants = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM subscriptions WHERE status = 'TRIAL'", Integer.class)).orElse(0);
-        int pastDueTenants = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM subscriptions WHERE status = 'PAST_DUE'", Integer.class)).orElse(0);
-        int suspendedTenants = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM subscriptions WHERE status = 'SUSPENDED'", Integer.class)).orElse(0);
-        long totalTransactions = Optional.ofNullable(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM ledger_entries", Long.class)).orElse(0L);
-
-        return new PlatformMetricsDTO(
-                totalTenants,
-                activeTenants,
-                trialTenants,
-                pastDueTenants,
-                suspendedTenants,
-                totalTransactions,
-                totalTransactions * 120L, // Estimated AI tokens consumed
-                totalTransactions / 5L,    // Estimated PDF statements imported
-                Instant.now()
-        );
+        final String sql = """
+                SELECT
+                    (SELECT COUNT(*) FROM tenants) AS total_tenants,
+                    COUNT(*) FILTER (WHERE status = 'ACTIVE') AS active_tenants,
+                    COUNT(*) FILTER (WHERE status = 'TRIAL') AS trial_tenants,
+                    COUNT(*) FILTER (WHERE status = 'PAST_DUE') AS past_due_tenants,
+                    COUNT(*) FILTER (WHERE status = 'SUSPENDED') AS suspended_tenants,
+                    (SELECT COUNT(*) FROM ledger_entries) AS total_transactions
+                FROM subscriptions
+                """;
+        return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
+            long totalTransactions = rs.getLong("total_transactions");
+            return new PlatformMetricsDTO(
+                    rs.getInt("total_tenants"),
+                    rs.getInt("active_tenants"),
+                    rs.getInt("trial_tenants"),
+                    rs.getInt("past_due_tenants"),
+                    rs.getInt("suspended_tenants"),
+                    totalTransactions,
+                    totalTransactions * 120L,
+                    totalTransactions / 5L,
+                    Instant.now()
+            );
+        });
     }
 
     private TenantSubscription mapSubscription(ResultSet rs) throws SQLException {

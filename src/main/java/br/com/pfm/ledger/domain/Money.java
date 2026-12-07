@@ -1,6 +1,7 @@
 package br.com.pfm.ledger.domain;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,6 +18,7 @@ public final class Money implements Comparable<Money> {
     public static final int SCALE = 4;
     public static final int DISPLAY_SCALE = 2;
     public static final RoundingMode ROUNDING_MODE = RoundingMode.HALF_EVEN;
+    public static final MathContext MATH_CONTEXT = MathContext.DECIMAL128;
     public static final String DEFAULT_CURRENCY = "BRL";
 
     private final BigDecimal amount;
@@ -73,7 +75,44 @@ public final class Money implements Comparable<Money> {
 
     public Money multiply(BigDecimal factor) {
         Objects.requireNonNull(factor, "Factor must not be null");
-        return new Money(this.amount.multiply(factor), this.currency);
+        return new Money(this.amount.multiply(factor, MATH_CONTEXT), this.currency);
+    }
+
+    /**
+     * Exact monetary division using {@link MathContext#DECIMAL128} and Banker's Rounding
+     * ({@link RoundingMode#HALF_EVEN}) to eliminate floating-point drift.
+     */
+    public Money divide(BigDecimal divisor) {
+        Objects.requireNonNull(divisor, "Divisor must not be null");
+        if (divisor.compareTo(BigDecimal.ZERO) == 0) {
+            throw new ArithmeticException("Cannot divide Money by zero");
+        }
+        return new Money(this.amount.divide(divisor, MATH_CONTEXT), this.currency);
+    }
+
+    /**
+     * Double-Entry Accounting Invariant: validates that {@code SUM(debits) == SUM(credits)}
+     * for the same currency with exact {@code NUMERIC(19,4)} precision.
+     */
+    public static void assertDoubleEntryBalanced(List<Money> debits, List<Money> credits) {
+        Objects.requireNonNull(debits, "Debits must not be null");
+        Objects.requireNonNull(credits, "Credits must not be null");
+        if (debits.isEmpty() || credits.isEmpty()) {
+            throw new IllegalArgumentException("Double-entry posting requires at least one debit and one credit");
+        }
+        String currency = debits.getFirst().currency();
+        Money totalDebits = zero(currency);
+        for (Money d : debits) {
+            totalDebits = totalDebits.add(d);
+        }
+        Money totalCredits = zero(currency);
+        for (Money c : credits) {
+            totalCredits = totalCredits.add(c);
+        }
+        if (totalDebits.compareTo(totalCredits) != 0) {
+            throw new IllegalStateException(
+                    "Double-entry invariant violated: SUM(debits)=" + totalDebits + " != SUM(credits)=" + totalCredits);
+        }
     }
 
     /**
