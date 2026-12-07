@@ -44,7 +44,7 @@ class TenantRlsIsolationIT {
         // Application connects strictly as restricted `pfm_app_user` (subject to RLS, NOBYPASSRLS)
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", () -> "pfm_app_user");
-        registry.add("spring.datasource.password", () -> "pfm_app_secret_2026");
+        registry.add("spring.datasource.password", () -> "pfm_local_dev_pw");
 
         // Flyway runs DDL migrations as database owner `postgres`
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);

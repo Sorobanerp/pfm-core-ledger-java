@@ -43,7 +43,7 @@ class ImmutableAuditLogIT {
     static void configureProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", () -> "pfm_app_user");
-        registry.add("spring.datasource.password", () -> "pfm_app_secret_2026");
+        registry.add("spring.datasource.password", () -> "pfm_local_dev_pw");
 
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("spring.flyway.user", POSTGRES::getUsername);

@@ -36,8 +36,8 @@ public class OutboxRelayScheduler {
     ) {
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final tools.jackson.databind.ObjectMapper MAPPER =
+            new tools.jackson.databind.ObjectMapper();
 
     private final TransactionalOutboxPort outboxPort;
     private final TransactionTemplate transactionTemplate;
@@ -89,7 +89,7 @@ public class OutboxRelayScheduler {
 
     static String extractTraceparent(String payloadJson) {
         try {
-            com.fasterxml.jackson.databind.JsonNode tp = MAPPER.readTree(payloadJson).path("metadata").path("traceparent");
+            tools.jackson.databind.JsonNode tp = MAPPER.readTree(payloadJson).path("metadata").path("traceparent");
             return tp.isTextual() ? tp.asText() : null;
         } catch (Exception e) {
             return null;

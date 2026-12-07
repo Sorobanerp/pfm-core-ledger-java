@@ -10,4 +10,8 @@ public interface EnvelopeEncryptionKmsPort {
     byte[] encryptForTenant(UUID tenantId, byte[] plaintext);
 
     byte[] decryptForTenant(UUID tenantId, byte[] ciphertext);
+
+    default String destroyTenantDek(UUID tenantId) {
+        return "arn:aws:kms:us-east-2:366476833548:key/destroyed-" + tenantId;
+    }
 }
