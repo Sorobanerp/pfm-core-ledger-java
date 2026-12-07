@@ -34,10 +34,16 @@ import br.com.pfm.ledger.domain.LgpdErasureRecord;
 import br.com.pfm.ledger.domain.Money;
 import br.com.pfm.ledger.domain.SubscriptionPlan;
 import br.com.pfm.ledger.domain.SubscriptionStatus;
+import br.com.pfm.ledger.infrastructure.AuthenticatedActorContext;
+import br.com.pfm.ledger.infrastructure.TenantContextHolder;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TenantAdminAndUserProfileGrpcAdapterUnitTest {
 
@@ -55,12 +61,29 @@ class TenantAdminAndUserProfileGrpcAdapterUnitTest {
         when(useCase.updateSubscriptionStatus(any(), any(), any())).thenReturn(summary);
         when(useCase.getPlatformMetrics(any())).thenReturn(new PlatformMetricsDTO(10, 8, 1, 1, 0, 1000L, 120L, 12L, Instant.now()));
 
-        assertEquals(1, adapter.listTenants(new ListTenantsRequestCommand(10, "", "", "")).totalCount());
-        assertEquals(1, adapter.listTenants(null).totalCount());
-        assertEquals(tenantId, adapter.changeTenantPlan(new ChangeTenantPlanCommand(tenantId, "FAMILY_PLUS")).tenantId());
-        assertEquals(tenantId, adapter.updateSubscriptionStatus(new UpdateSubscriptionStatusCommand(tenantId, "ACTIVE", "ok")).tenantId());
-        assertEquals(10, adapter.getPlatformMetrics(new GetPlatformMetricsCommand("30d")).totalTenants());
-        assertEquals(10, adapter.getPlatformMetrics(null).totalTenants());
+        // Unauthenticated call must be rejected with 401 UNAUTHORIZED
+        ResponseStatusException unauth = assertThrows(ResponseStatusException.class,
+                () -> adapter.listTenants(new ListTenantsRequestCommand(10, "", "", "")));
+        assertEquals(HttpStatus.UNAUTHORIZED, unauth.getStatusCode());
+
+        // Non-admin authenticated tenant user must be rejected with 403 FORBIDDEN
+        AuthenticatedActorContext nonAdmin = AuthenticatedActorContext.tenantUser(tenantId, UUID.randomUUID(), FamilyRole.OWNER, true);
+        ResponseStatusException forbidden = TenantContextHolder.callWithActor(nonAdmin, () ->
+                assertThrows(ResponseStatusException.class,
+                        () -> adapter.listTenants(new ListTenantsRequestCommand(10, "", "", ""))));
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+
+        // Verified PLATFORM_ADMIN succeeds on all endpoints
+        AuthenticatedActorContext admin = AuthenticatedActorContext.platformAdmin(UUID.randomUUID());
+        TenantContextHolder.callWithActor(admin, () -> {
+            assertEquals(1, adapter.listTenants(new ListTenantsRequestCommand(10, "", "", "")).totalCount());
+            assertEquals(1, adapter.listTenants(null).totalCount());
+            assertEquals(tenantId, adapter.changeTenantPlan(new ChangeTenantPlanCommand(tenantId, "FAMILY_PLUS")).tenantId());
+            assertEquals(tenantId, adapter.updateSubscriptionStatus(new UpdateSubscriptionStatusCommand(tenantId, "ACTIVE", "ok")).tenantId());
+            assertEquals(10, adapter.getPlatformMetrics(new GetPlatformMetricsCommand("30d")).totalTenants());
+            assertEquals(10, adapter.getPlatformMetrics(null).totalTenants());
+            return null;
+        });
     }
 
     @Test

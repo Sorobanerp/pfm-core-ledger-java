@@ -134,6 +134,11 @@ public final class ReceiptReconciliationEngine {
 
         if (matchedEntryOpt.isPresent()) {
             LedgerEntry matched = matchedEntryOpt.get();
+            if (matched.reconciliationStatus().isTerminal()) {
+                throw new IllegalStateTransitionException(
+                        "Cannot reconcile ledger entry " + matched.id() + " in terminal state "
+                                + matched.reconciliationStatus() + "; compensating entry required (RN03)");
+            }
             LedgerEntry unifiedEntry = new LedgerEntry(
                     matched.id(),
                     matched.tenantId(),

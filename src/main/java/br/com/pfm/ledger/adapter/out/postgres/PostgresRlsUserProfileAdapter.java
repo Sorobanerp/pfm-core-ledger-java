@@ -218,6 +218,16 @@ public class PostgresRlsUserProfileAdapter implements UserProfileRepositoryPort 
         jdbcTemplate.update("UPDATE public.tenant_members SET email = 'shredded@pfm.local', full_name = 'ANONYMIZED', invitation_token = NULL WHERE tenant_id = ?", tenantId);
     }
 
+    @Override
+    public void lockTenantForQuotaCheck(UUID tenantId) {
+        enforceSessionContext();
+        jdbcTemplate.query(
+                "SELECT tenant_id FROM public.tenants WHERE tenant_id = ? FOR UPDATE",
+                rs -> null,
+                tenantId
+        );
+    }
+
     private FamilyMemberProfile mapMember(ResultSet rs) throws SQLException {
         Timestamp invitedTs = rs.getTimestamp("invitation_expires_at");
         Timestamp createdAtTs = rs.getTimestamp("created_at");

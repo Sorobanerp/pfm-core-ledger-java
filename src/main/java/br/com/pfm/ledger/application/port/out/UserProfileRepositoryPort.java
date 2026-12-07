@@ -31,4 +31,12 @@ public interface UserProfileRepositoryPort {
     LgpdErasureRecord saveLgpdErasureRecord(LgpdErasureRecord record);
 
     void purgeTenantDataForCryptoShredding(UUID tenantId);
+
+    /**
+     * Acquires a pessimistic row-level lock ({@code SELECT ... FOR UPDATE}) on the tenant row
+     * inside an active transaction to serialize concurrent family-member quota checks.
+     */
+    default void lockTenantForQuotaCheck(UUID tenantId) {
+        // No-op default for in-memory mocks
+    }
 }
